@@ -8,10 +8,10 @@ import CheckIcon from '@mui/icons-material/CheckRounded'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import { sonidoAgregado, sonidoError } from '../utils/sonido'
-import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje } from '../components/PuntoDeVenta'
+import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje, BarraTotalCelular } from '../components/PuntoDeVenta'
 import WarningIcon from '@mui/icons-material/WarningAmberRounded'
 import { useDestelloEscaneo } from '../hooks/useDestelloEscaneo'
-import { resaltadoRenglon, sinFlechitasNumericas, tarjeta } from '../theme/puntoDeVenta'
+import { resaltadoRenglon, sinFlechitasNumericas, tablaCarritoSx, tarjeta } from '../theme/puntoDeVenta'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -138,6 +138,8 @@ export function VentasPage() {
   const [avisoExito, setAvisoExito] = useState<string | null>(null)
   const [confirmarCancelar, setConfirmarCancelar] = useState(false)
   const scanInputRef = useRef<HTMLInputElement>(null)
+  // Panel de cobro (columna derecha): la barra fija del celular lleva hasta acá si falta algo.
+  const panelCobroRef = useRef<HTMLDivElement>(null)
   // Respuesta visual al escanear: el cuadro se pinta de verde (agregado) o naranja (error) un
   // instante, y el renglón recién agregado/sumado se resalta. "n" cambia en cada escaneo para que
   // la animación arranque de nuevo aunque sea el mismo artículo.
@@ -615,7 +617,11 @@ export function VentasPage() {
   // Vista: dos columnas — a la izquierda el escáner y el carrito, a la derecha el panel de cobro.
   // ---------------------------------------------------------------------------------------------
 
-  const formasDePago = formasDePagoQuery.data ?? []
+  // Solo las formas de pago activas: borrar una en Configuración no la elimina de la base (queda
+  // con Estado "IN", para no romper las ventas viejas que se cobraron con ella), así que hay que
+  // dejarla afuera acá — si no, una forma de pago borrada seguía apareciendo para cobrar.
+  // (Inicio y Ventas del día usan la lista completa a propósito: muestran ventas ya hechas.)
+  const formasDePago = (formasDePagoQuery.data ?? []).filter((f) => f.estado !== 'IN')
   // Las formas de pago se ocultan solo en una venta a crédito sin nada pagado ahora (no hay
   // nada que cobrar). Si se ocultan, no queda una forma elegida (ni su recargo) escondida.
   const mostrarFormasDePago = contadoEfectivo || mostrarRecibido
@@ -671,7 +677,7 @@ export function VentasPage() {
       spacing={2}
       // Sin las flechitas de subir/bajar en los campos numéricos (Recibe, Cantidad, Precio):
       // estorban y la cantidad ya tiene sus botones − / +.
-      sx={sinFlechitasNumericas}
+      sx={{ ...sinFlechitasNumericas, pb: { xs: 11, lg: 0 } }}
       // Enter completa la venta parado en CUALQUIER lugar de la pantalla, siempre que ya se
       // pueda registrar — no solo en los campos con su propio atajo (escaneo/recibido).
       // Se ignora si: 1) algún campo de más adentro ya lo manejó a su manera (Cliente/Artículo
@@ -875,7 +881,7 @@ export function VentasPage() {
             </Stack>
 
             <TableContainer sx={{ borderRadius: 0 }}>
-              <Table size="small" sx={{ minWidth: 520 }}>
+              <Table size="small" sx={tablaCarritoSx(520)}>
                 <TableHead>
                   <TableRow>
                     <TableCell sx={{ pl: 2.5 }}>Artículo</TableCell>
@@ -888,7 +894,7 @@ export function VentasPage() {
                 <TableBody>
                   {lineas.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={5} align="center" sx={{ py: 6, borderBottom: 0 }}>
+                      <TableCell className="c-vacio" colSpan={5} align="center" sx={{ py: 6, borderBottom: 0 }}>
                         <Box
                           sx={{
                             width: 64,
@@ -928,7 +934,7 @@ export function VentasPage() {
                         key={index}
                         sx={esUltima ? resaltadoRenglon(ultimaLinea!.n) : undefined}
                       >
-                        <TableCell sx={{ pl: 2.5 }}>
+                        <TableCell className="c-art" sx={{ pl: 2.5 }}>
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>
                             {etiquetaArticulo(linea.articulo, permiteCodigoCompartidoEntreArticulos)}
                           </Typography>
@@ -954,7 +960,7 @@ export function VentasPage() {
                             )}
                           </Stack>
                         </TableCell>
-                        <TableCell align="center" sx={{ width: 150, px: 0.5 }}>
+                        <TableCell className="c-cant" align="center" sx={{ width: 150, px: 0.5 }}>
                           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
                             <IconButton
                               size="small"
@@ -1002,7 +1008,7 @@ export function VentasPage() {
                             </IconButton>
                           </Stack>
                         </TableCell>
-                        <TableCell align="right" sx={{ width: 110, px: 0.5 }}>
+                        <TableCell className="c-precio" align="right" sx={{ width: 110, px: 0.5 }}>
                           <CampoNumero
                             size="small"
                             value={linea.precioUnitario}
@@ -1010,7 +1016,7 @@ export function VentasPage() {
                             slotProps={{ htmlInput: { style: { textAlign: 'right' } } }}
                           />
                         </TableCell>
-                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <TableCell className="c-sub" align="right" sx={{ whiteSpace: 'nowrap' }}>
                           <Typography variant="body2" sx={{ fontWeight: 700 }}>
                             {money(subtotalDe(linea))}
                           </Typography>
@@ -1025,7 +1031,7 @@ export function VentasPage() {
                             />
                           )}
                         </TableCell>
-                        <TableCell align="right" sx={{ width: 52 }}>
+                        <TableCell className="c-del" align="right" sx={{ width: 52 }}>
                           <IconButton
                             size="small"
                             aria-label="Quitar artículo"
@@ -1067,6 +1073,7 @@ export function VentasPage() {
             con el botón de cobrar queda SIEMPRE a la vista abajo, por más largo que sea el carrito. */}
         <Stack
           spacing={2}
+          ref={panelCobroRef}
           sx={{ position: { lg: 'sticky' }, top: { lg: 88 }, maxHeight: { lg: 'calc(100vh - 108px)' } }}
         >
           <Stack
@@ -1432,6 +1439,18 @@ export function VentasPage() {
           </Paper>
         </Stack>
       </Box>
+
+      {/* Celular/tablet: total y cobrar siempre a la vista abajo. */}
+      <BarraTotalCelular
+        total={money(totalConRecargo)}
+        textoBoton={textoBotonRegistrar}
+        habilitado={puedeRegistrar}
+        variante={esVentaACredito ? 'credito' : 'venta'}
+        onClick={() => {
+          if (puedeRegistrar) registrarMutation.mutate()
+          else panelCobroRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+      />
 
       <ConfirmDialog
         open={confirmarCancelar}

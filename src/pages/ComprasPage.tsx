@@ -10,9 +10,9 @@ import InventoryIcon from '@mui/icons-material/Inventory2Outlined'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import { sonidoAgregado, sonidoError } from '../utils/sonido'
-import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje } from '../components/PuntoDeVenta'
+import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje, BarraTotalCelular } from '../components/PuntoDeVenta'
 import { useDestelloEscaneo } from '../hooks/useDestelloEscaneo'
-import { resaltadoRenglon, sinFlechitasNumericas, tarjeta } from '../theme/puntoDeVenta'
+import { resaltadoRenglon, sinFlechitasNumericas, tablaCarritoSx, tarjeta } from '../theme/puntoDeVenta'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -156,6 +156,8 @@ export function ComprasPage() {
   // para por qué el botón que dispara esto puede no estar visible.
   const [lineasFactura, setLineasFactura] = useState<LineaFacturaEditable[] | null>(null)
   const scanInputRef = useRef<HTMLInputElement>(null)
+  // Panel de la derecha: la barra fija del celular lleva hasta acá si falta algo.
+  const panelCobroRef = useRef<HTMLDivElement>(null)
   // Respuesta visual al escanear (igual que en Ventas): cuadro verde/naranja un instante,
   // mensaje debajo y el renglón recién agregado resaltado.
   const { destello: destelloEscaneo, marcar: marcarDestello } = useDestelloEscaneo()
@@ -651,7 +653,7 @@ export function ComprasPage() {
   const pagadoAhora = Number(pagado) || 0
 
   return (
-    <Stack spacing={2} sx={sinFlechitasNumericas}>
+    <Stack spacing={2} sx={{ ...sinFlechitasNumericas, pb: { xs: 11, lg: 0 } }}>
       <Box
         sx={{
           display: 'grid',
@@ -817,7 +819,7 @@ export function ComprasPage() {
             </Stack>
 
             <TableContainer sx={{ borderRadius: 0 }}>
-              <Table size="small" sx={{ minWidth: mostrarLotes ? 720 : 520 }}>
+              <Table size="small" sx={tablaCarritoSx(mostrarLotes ? 720 : 520, mostrarLotes)}>
                 <TableHead>
                   <TableRow>
                     <TableCell sx={{ pl: 2.5 }}>Artículo</TableCell>
@@ -831,7 +833,7 @@ export function ComprasPage() {
                 <TableBody>
                   {lineas.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={mostrarLotes ? 6 : 5} align="center" sx={{ py: 6, borderBottom: 0 }}>
+                      <TableCell className="c-vacio" colSpan={mostrarLotes ? 6 : 5} align="center" sx={{ py: 6, borderBottom: 0 }}>
                         <Box
                           sx={{
                             width: 64,
@@ -868,7 +870,7 @@ export function ComprasPage() {
                       !linea.lote
                     return (
                       <TableRow key={index} sx={esUltima ? resaltadoRenglon(ultimaLinea!.n) : undefined}>
-                        <TableCell sx={{ pl: 2.5 }}>
+                        <TableCell className="c-art" sx={{ pl: 2.5 }}>
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>
                             {etiquetaArticulo(linea.articulo, permiteCodigoCompartidoEntreArticulos)}
                           </Typography>
@@ -881,7 +883,7 @@ export function ComprasPage() {
                             />
                           )}
                         </TableCell>
-                        <TableCell align="center" sx={{ width: 150, px: 0.5 }}>
+                        <TableCell className="c-cant" align="center" sx={{ width: 150, px: 0.5 }}>
                           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
                             <IconButton
                               size="small"
@@ -916,7 +918,7 @@ export function ComprasPage() {
                             </IconButton>
                           </Stack>
                         </TableCell>
-                        <TableCell align="right" sx={{ width: 120, px: 0.5 }}>
+                        <TableCell className="c-precio" align="right" sx={{ width: 120, px: 0.5 }}>
                           <CampoNumero
                             size="small"
                             value={linea.costoUnitario}
@@ -938,7 +940,7 @@ export function ComprasPage() {
                           )}
                         </TableCell>
                         {mostrarLotes && (
-                          <TableCell sx={{ width: 250 }}>
+                          <TableCell className="c-lote" sx={{ width: 250 }}>
                             <Stack direction="row" spacing={1}>
                               <TextField
                                 size="small"
@@ -967,12 +969,12 @@ export function ComprasPage() {
                             )}
                           </TableCell>
                         )}
-                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <TableCell className="c-sub" align="right" sx={{ whiteSpace: 'nowrap' }}>
                           <Typography variant="body2" sx={{ fontWeight: 700 }}>
                             {money(linea.cantidad * linea.costoUnitario)}
                           </Typography>
                         </TableCell>
-                        <TableCell align="right" sx={{ width: 52 }}>
+                        <TableCell className="c-del" align="right" sx={{ width: 52 }}>
                           <IconButton
                             size="small"
                             aria-label="Quitar artículo"
@@ -1012,6 +1014,7 @@ export function ComprasPage() {
         {/* En pantallas anchas queda fija al costado: el total y el botón siempre a la vista. */}
         <Stack
           spacing={2}
+          ref={panelCobroRef}
           sx={{ position: { lg: 'sticky' }, top: { lg: 88 }, maxHeight: { lg: 'calc(100vh - 108px)' } }}
         >
           <Stack
@@ -1160,6 +1163,18 @@ export function ComprasPage() {
           </Paper>
         </Stack>
       </Box>
+
+      {/* Celular/tablet: total y registrar siempre a la vista abajo. */}
+      <BarraTotalCelular
+        total={money(total)}
+        textoBoton={textoBotonRegistrar}
+        habilitado={puedeRegistrar}
+        variante={esCompraACredito ? 'credito' : 'compra'}
+        onClick={() => {
+          if (puedeRegistrar) registrarMutation.mutate()
+          else panelCobroRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+      />
 
       <Snackbar
         open={!!avisoExito}

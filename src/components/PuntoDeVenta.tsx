@@ -1,5 +1,6 @@
 import type { FormEvent, KeyboardEvent, ReactNode, Ref } from 'react'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import IconButton from '@mui/material/IconButton'
 import InputAdornment from '@mui/material/InputAdornment'
 import Stack from '@mui/material/Stack'
@@ -121,6 +122,78 @@ export function Mensaje({ tipo, children }: { tipo: 'ok' | 'error'; children: Re
       {tipo === 'ok' ? <CheckIcon fontSize="small" /> : <WarningIcon fontSize="small" />}
       {children}
     </Stack>
+  )
+}
+
+/**
+ * Barra fija abajo de la pantalla, SOLO en celular/tablet (en pantallas anchas el total ya está
+ * fijo a la derecha): total + botón principal siempre a mano sin bajar hasta el final. Si todavía
+ * no se puede registrar, el botón muestra qué falta y al tocarlo lleva al panel de cobro.
+ */
+export function BarraTotalCelular({
+  total,
+  textoBoton,
+  habilitado,
+  onClick,
+  variante,
+}: {
+  total: string
+  textoBoton: string
+  habilitado: boolean
+  onClick: () => void
+  variante: 'venta' | 'credito' | 'compra'
+}) {
+  const fondo = variante === 'venta' ? '#0B1B3F' : variante === 'credito' ? '#7C2D12' : '#FFFFFF'
+  const oscuro = variante !== 'compra'
+  return (
+    <Box
+      sx={{
+        position: 'fixed',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: (t) => t.zIndex.appBar,
+        display: { xs: 'flex', lg: 'none' },
+        alignItems: 'center',
+        gap: 1.5,
+        px: 2,
+        pt: 1.25,
+        pb: 'calc(10px + env(safe-area-inset-bottom))',
+        bgcolor: fondo,
+        color: oscuro ? '#fff' : 'text.primary',
+        borderTop: oscuro ? 0 : 1,
+        borderColor: 'divider',
+        boxShadow: '0 -6px 20px rgba(15, 23, 42, 0.15)',
+      }}
+    >
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.06em', opacity: 0.75 }}>TOTAL</Typography>
+        <Typography sx={{ fontWeight: 800, fontSize: '1.35rem', lineHeight: 1.1, whiteSpace: 'nowrap' }}>{total}</Typography>
+      </Box>
+      <Button
+        variant="contained"
+        color={variante === 'venta' ? 'success' : variante === 'credito' ? 'warning' : 'primary'}
+        onClick={onClick}
+        startIcon={habilitado ? <CheckIcon /> : undefined}
+        sx={{
+          flex: 1,
+          minHeight: 50,
+          fontWeight: 800,
+          fontSize: '1rem',
+          borderRadius: '12px',
+          ...(habilitado
+            ? {}
+            : {
+                bgcolor: oscuro ? 'rgba(255,255,255,0.14)' : '#E3E8F2',
+                color: oscuro ? 'rgba(255,255,255,0.85)' : 'text.secondary',
+                boxShadow: 'none',
+                '&:hover': { bgcolor: oscuro ? 'rgba(255,255,255,0.2)' : '#D7DEEB' },
+              }),
+        }}
+      >
+        {textoBoton}
+      </Button>
+    </Box>
   )
 }
 
