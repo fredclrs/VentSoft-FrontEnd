@@ -17,6 +17,7 @@ import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import MenuIcon from '@mui/icons-material/Menu'
+import Stack from '@mui/material/Stack'
 import Toolbar from '@mui/material/Toolbar'
 import Typography from '@mui/material/Typography'
 import { useTheme } from '@mui/material/styles'
@@ -28,6 +29,16 @@ import { filtrarModulosPorPermiso, homeItem, navModules } from './navItems'
 
 const DRAWER_WIDTH = 300
 const TRANSITION_MS = 225
+
+/** Iniciales del negocio para su "logo" en la barra superior: la primera letra de las dos
+ * primeras palabras ("Autoservicio Balti" → "AB"); con una sola palabra, sus dos primeras
+ * letras ("Ferretería" → "FE"). */
+function inicialesNegocio(nombre: string | undefined): string {
+  const palabras = (nombre ?? '').trim().split(/\s+/).filter(Boolean)
+  if (palabras.length === 0) return 'V'
+  if (palabras.length === 1) return palabras[0].slice(0, 2).toUpperCase()
+  return (palabras[0][0] + palabras[1][0]).toUpperCase()
+}
 
 export function AppLayout() {
   const { usuario, logout, tienePermiso } = useAuth()
@@ -196,18 +207,36 @@ export function AppLayout() {
           <IconButton color="inherit" edge="start" onClick={() => setOpen((prev) => !prev)}>
             <MenuIcon />
           </IconButton>
-          <Typography
-            variant="h5"
-            noWrap
-            sx={{
-              fontFamily: '"Pacifico", cursive',
-              letterSpacing: 0.5,
-              display: { xs: 'none', sm: 'block' },
-              maxWidth: { sm: 260, md: 400 },
-            }}
-          >
-            {nombreNegocio}
-          </Typography>
+          {/* Marca del negocio: sus iniciales en un cuadradito (mismo estilo que el logo de
+              VentSoft) + el nombre con la letra del sistema. */}
+          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <Avatar
+              variant="rounded"
+              sx={{
+                width: 36,
+                height: 36,
+                borderRadius: '10px',
+                bgcolor: 'action.selected',
+                color: 'primary.main',
+                fontWeight: 800,
+                fontSize: '0.95rem',
+              }}
+            >
+              {inicialesNegocio(nombreNegocio)}
+            </Avatar>
+            <Typography
+              noWrap
+              sx={{
+                fontWeight: 700,
+                fontSize: '1.15rem',
+                letterSpacing: '-0.01em',
+                display: { xs: 'none', sm: 'block' },
+                maxWidth: { sm: 260, md: 420 },
+              }}
+            >
+              {nombreNegocio}
+            </Typography>
+          </Stack>
           <Box sx={{ flexGrow: 1 }} />
           <Typography variant="body2" color="text.secondary">
             {usuario?.nombre}
