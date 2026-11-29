@@ -12,7 +12,11 @@ import InputAdornment from '@mui/material/InputAdornment'
 import Link from '@mui/material/Link'
 import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
+import Dialog from '@mui/material/Dialog'
+import DialogActions from '@mui/material/DialogActions'
+import DialogContent from '@mui/material/DialogContent'
 import Stack from '@mui/material/Stack'
+import CheckIcon from '@mui/icons-material/CheckRounded'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import SaveIcon from '@mui/icons-material/SaveOutlined'
@@ -48,6 +52,9 @@ export function ConfiguracionEmpresaPage() {
   const [mostrarClave, setMostrarClave] = useState(false)
   const [confirmarQuitarClave, setConfirmarQuitarClave] = useState(false)
   const [guardadoOk, setGuardadoOk] = useState(false)
+  // Cartel verde abajo al centro (se cierra solo); guardadoOk en cambio deja el botón en
+  // "Guardado" hasta que se toque algún campo.
+  const [avisoGuardado, setAvisoGuardado] = useState(false)
 
   // Cuando llega la configuración guardada, precarga los campos (solo la primera vez que llega).
   useEffect(() => {
@@ -71,6 +78,7 @@ export function ConfiguracionEmpresaPage() {
       // query: al invalidar, se actualizan solas en cuanto se guarda, sin recargar la página.
       queryClient.invalidateQueries({ queryKey: CONFIGURACION_EMPRESA_QUERY_KEY })
       setGuardadoOk(true)
+      setAvisoGuardado(true)
       // Nunca se deja el texto tipeado a la vista después de guardar — ya quedó guardada en el
       // servidor, "tieneClaveApiIA" es lo que informa el estado de ahí en más.
       setClaveApiIA('')
@@ -116,14 +124,6 @@ export function ConfiguracionEmpresaPage() {
           <Stack spacing={2}>
             {configuracionQuery.isError && (
               <Alert severity="error">{getErrorMessage(configuracionQuery.error)}</Alert>
-            )}
-            {guardarMutation.isError && (
-              <Alert severity="error">{getErrorMessage(guardarMutation.error)}</Alert>
-            )}
-            {guardadoOk && !guardarMutation.isPending && (
-              <Alert severity="success" onClose={() => setGuardadoOk(false)}>
-                Datos actualizados correctamente.
-              </Alert>
             )}
 
             <TextField
@@ -347,10 +347,17 @@ export function ConfiguracionEmpresaPage() {
               }}
             />
 
+            {/* El resultado se muestra también acá abajo, al lado del botón: el aviso de arriba
+                queda fuera de la vista cuando se guarda desde el final del formulario. */}
+            {guardarMutation.isError && (
+              <Alert severity="error">No se pudo guardar: {getErrorMessage(guardarMutation.error)}</Alert>
+            )}
             <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
               <Button
                 variant="contained"
-                startIcon={<SaveIcon />}
+                size="large"
+                color={guardadoOk && !guardarMutation.isPending ? 'success' : 'primary'}
+                startIcon={guardadoOk && !guardarMutation.isPending ? <CheckIcon /> : <SaveIcon />}
                 disabled={!nombre.trim() || !moneda.trim() || guardarMutation.isPending}
                 onClick={() =>
                   guardarMutation.mutate({
@@ -359,7 +366,7 @@ export function ConfiguracionEmpresaPage() {
                   })
                 }
               >
-                {guardarMutation.isPending ? 'Guardando…' : 'Guardar'}
+                {guardarMutation.isPending ? 'Guardando…' : guardadoOk ? 'Guardado' : 'Guardar'}
               </Button>
             </Stack>
           </Stack>
@@ -375,6 +382,39 @@ export function ConfiguracionEmpresaPage() {
         onConfirmar={() => guardarMutation.mutate({ ...datosFormulario(), eliminarClaveApiIA: true })}
         onCancelar={() => setConfirmarQuitarClave(false)}
       />
+
+      {/* Confirmación en una ventana al centro de la pantalla: imposible no verla, se esté donde
+          se esté del formulario. Enter o Aceptar la cierra. */}
+      <Dialog open={avisoGuardado} onClose={() => setAvisoGuardado(false)} maxWidth="xs" fullWidth>
+        <DialogContent sx={{ textAlign: 'center', pt: 4, pb: 1 }}>
+          <Box
+            sx={{
+              width: 72,
+              height: 72,
+              mx: 'auto',
+              mb: 2,
+              borderRadius: '50%',
+              bgcolor: 'success.main',
+              color: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 0 0 8px #DCFCE7',
+            }}
+          >
+            <CheckIcon sx={{ fontSize: 40 }} />
+          </Box>
+          <Typography variant="h5">Configuración guardada</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>
+            Los cambios ya se aplican en todo el sistema.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: 'center', pb: 3, pt: 2 }}>
+          <Button variant="contained" size="large" autoFocus onClick={() => setAvisoGuardado(false)} sx={{ minWidth: 160 }}>
+            Aceptar
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   )
 }

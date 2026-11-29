@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import type { KeyboardEvent } from 'react'
+import Collapse from '@mui/material/Collapse'
+import Switch from '@mui/material/Switch'
+import AddIcon from '@mui/icons-material/Add'
+import RemoveIcon from '@mui/icons-material/Remove'
+import CheckIcon from '@mui/icons-material/CheckRounded'
+import WarningIcon from '@mui/icons-material/WarningAmberRounded'
+import InventoryIcon from '@mui/icons-material/Inventory2Outlined'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import ExpandLessIcon from '@mui/icons-material/ExpandLess'
+import { sonidoAgregado, sonidoError } from '../utils/sonido'
+import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje } from '../components/PuntoDeVenta'
+import { useDestelloEscaneo } from '../hooks/useDestelloEscaneo'
+import { resaltadoRenglon, sinFlechitasNumericas, tarjeta } from '../theme/puntoDeVenta'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -11,10 +24,8 @@ import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogContentText from '@mui/material/DialogContentText'
 import DialogTitle from '@mui/material/DialogTitle'
-import Divider from '@mui/material/Divider'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import IconButton from '@mui/material/IconButton'
-import InputAdornment from '@mui/material/InputAdornment'
 import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
 import Snackbar from '@mui/material/Snackbar'
@@ -28,8 +39,6 @@ import TableRow from '@mui/material/TableRow'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import DeleteIcon from '@mui/icons-material/DeleteOutlineOutlined'
-import BarcodeIcon from '@mui/icons-material/BarcodeReader'
-import CameraAltIcon from '@mui/icons-material/CameraAlt'
 import { EntityAutocomplete } from '../components/EntityAutocomplete'
 import { SelectorVariantes } from '../components/SelectorVariantes'
 import { SelectorModo } from '../components/SelectorModo'
@@ -86,6 +95,20 @@ function aUnidades(linea: LineaCompra): number {
   return linea.modo === 'caja' ? linea.cantidad * fraccionDe(linea.articulo) : linea.cantidad
 }
 
+/** Aviso del renglón si el vencimiento ya pasó o está cerca (30 días o menos). */
+function avisoVencimiento(fecha: string): { texto: string; vencido: boolean } | null {
+  if (!fecha) return null
+  const hoy = new Date()
+  hoy.setHours(0, 0, 0, 0)
+  const vence = new Date(`${fecha}T00:00:00`)
+  if (Number.isNaN(vence.getTime())) return null
+  const dias = Math.round((vence.getTime() - hoy.getTime()) / 86_400_000)
+  if (dias < 0) return { texto: 'Ya está vencido', vencido: true }
+  if (dias === 0) return { texto: 'Vence hoy', vencido: false }
+  if (dias <= 30) return { texto: `Vence en ${dias} ${dias === 1 ? 'día' : 'días'}`, vencido: false }
+  return null
+}
+
 /** Costo por unidad real (no por paquete) — el backend siempre trabaja en unidades. */
 function costoPorUnidadDe(linea: LineaCompra): number {
   return linea.modo === 'caja' ? linea.costoUnitario / fraccionDe(linea.articulo) : linea.costoUnitario
@@ -102,7 +125,9 @@ export function ComprasPage() {
   const [referencias, setReferencias] = useState('')
   const [nota, setNota] = useState('')
   const [pagado, setPagado] = useState('0')
-  const [contado, setContado] = useState(false)
+  // Arranca SIEMPRE en contado y vuelve a contado después de cada compra: para dejar deuda con
+  // el proveedor hay que destildarlo a propósito.
+  const [contado, setContado] = useState(true)
   const [lineas, setLineas] = useState<LineaCompra[]>([])
   const [articuloParaAgregar, setArticuloParaAgregar] = useState<Articulo | null>(null)
   const [modoParaAgregar, setModoParaAgregar] = useState<ModoVentaCompra>('caja')
@@ -131,6 +156,24 @@ export function ComprasPage() {
   // para por qué el botón que dispara esto puede no estar visible.
   const [lineasFactura, setLineasFactura] = useState<LineaFacturaEditable[] | null>(null)
   const scanInputRef = useRef<HTMLInputElement>(null)
+  // Respuesta visual al escanear (igual que en Ventas): cuadro verde/naranja un instante,
+  // mensaje debajo y el renglón recién agregado resaltado.
+  const { destello: destelloEscaneo, marcar: marcarDestello } = useDestelloEscaneo()
+  const [avisoEscaneo, setAvisoEscaneo] = useState<string | null>(null)
+  const [ultimaLinea, setUltimaLinea] = useState<{ idArticulo: number; modo: ModoVentaCompra; n: number } | null>(null)
+  const [masDatosAbierto, setMasDatosAbierto] = useState(false)
+  // Lote y vencimiento: muchos rubros (ropa, ferretería) no los usan, así que las columnas se
+  // muestran solo si el negocio las prende (se recuerda en este navegador) o si alguna línea ya
+  // tiene lote/vencimiento cargado.
+  const [lotesActivados, setLotesActivados] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('compras.mostrarLotes') === '1'
+    } catch {
+      return false
+    }
+  })
+  // Con la cámara el sistema hace el pitido de "agregado" (el lector físico ya pita solo).
+  const origenEscaneoRef = useRef<'lector' | 'camara'>('lector')
 
   // Solo para resolver código/descripción al agregar por escaneo; no es historial.
   const articulosQuery = useQuery({ queryKey: ['articulos'], queryFn: () => articulosApi.search() })
@@ -156,9 +199,6 @@ export function ComprasPage() {
 
   const total = useMemo(() => lineas.reduce((acc, l) => acc + l.cantidad * l.costoUnitario, 0), [lineas])
 
-  // La columna "Comprado por" solo se muestra si hay al menos un artículo que se compra por
-  // paquete — el resto de los negocios (ropa, ferretería, etc.) nunca la ve.
-  const hayFraccionados = useMemo(() => lineas.some((l) => fraccionDe(l.articulo) > 1), [lineas])
 
   // El lector de código de barras funciona como un teclado: "escribe" el código
   // y manda Enter solo. Enfocamos este campo al entrar y después de cada compra
@@ -197,8 +237,9 @@ export function ComprasPage() {
   }, [proveedorPorDefecto])
 
   function resetearCompra() {
-    // "Contado" queda como estaba: si el negocio compra siempre al contado, no hay
-    // que volver a tildarlo en cada compra.
+    // "Contado" vuelve SIEMPRE a tildado: si una compra quedó a crédito, la siguiente no puede
+    // quedar a crédito sin querer.
+    setContado(true)
     setProveedor(proveedorPorDefecto)
     setFecha(hoyISO())
     setReferencias('')
@@ -209,13 +250,34 @@ export function ComprasPage() {
     setModoParaAgregar('caja')
     setCodigoEscaneado('')
     setErrorEscaneo(null)
+    setAvisoEscaneo(null)
+    setUltimaLinea(null)
     setErrorMutacion(null)
     setTimeout(() => scanInputRef.current?.focus(), 100)
+  }
+
+  /** Vuelve a dejar el cursor en el cuadro de escaneo (después de tocar un botón con el mouse). */
+  function enfocarEscaner() {
+    setTimeout(() => scanInputRef.current?.focus(), 50)
+  }
+
+  /** Error al escanear: mensaje, cuadro en naranja y sonido (con lector o con cámara). */
+  function avisarErrorEscaneo(mensaje: string) {
+    setErrorEscaneo(mensaje)
+    setAvisoEscaneo(null)
+    marcarDestello('error')
+    sonidoError()
   }
 
   const registrarMutation = useMutation({
     mutationFn: () => {
       if (!proveedor || !usuario) throw new Error('Falta seleccionar un proveedor.')
+      if (
+        !(!permiteCompraACredito || contado) &&
+        proveedorPorDefecto &&
+        proveedor.id === proveedorPorDefecto.id
+      )
+        throw new Error('Elegí el proveedor al que le quedás debiendo.')
       if (lineas.length === 0) throw new Error('Agregá al menos un artículo.')
 
       // El backend siempre trabaja en unidades: acá se convierte lo cargado (paquetes o
@@ -401,6 +463,12 @@ export function ComprasPage() {
    */
   function agregarOIncrementarLinea(articulo: Articulo, modo: ModoVentaCompra = 'caja') {
     const costoUnitario = modo === 'caja' ? articulo.costo : costoUnidadSueltaDe(articulo)
+    const existente = lineas.find((l) => l.articulo.id === articulo.id && !l.lote && l.modo === modo)
+    const nombre = articulo.descripcion ?? articulo.codigo
+    setAvisoEscaneo(existente ? `Sumado: ${nombre} (x${existente.cantidad + 1})` : `Agregado: ${nombre}`)
+    setUltimaLinea((prev) => ({ idArticulo: articulo.id, modo, n: (prev?.n ?? 0) + 1 }))
+    marcarDestello('ok')
+    if (origenEscaneoRef.current === 'camara') sonidoAgregado()
     setLineas((prev) => {
       const index = prev.findIndex((l) => l.articulo.id === articulo.id && !l.lote && l.modo === modo)
       if (index === -1) {
@@ -427,9 +495,11 @@ export function ComprasPage() {
 
   function agregarLinea() {
     if (!articuloParaAgregar) return
+    origenEscaneoRef.current = 'lector'
     agregarOIncrementarLinea(articuloParaAgregar, modoParaAgregar)
     setArticuloParaAgregar(null)
     setModoParaAgregar('caja')
+    enfocarEscaner()
   }
 
   /** Igual que agregarOIncrementarLinea, pero con cantidad/costo puntuales en vez de sumar de a
@@ -465,15 +535,16 @@ export function ComprasPage() {
 
   /** Busca el código (de un lector físico, del cuadro de texto, o de la cámara) y agrega el
    * artículo si hay una sola coincidencia, o abre el selector de variantes si hay varias. */
-  function procesarCodigo(codigoCrudo: string) {
+  function procesarCodigo(codigoCrudo: string, origen: 'lector' | 'camara' = 'lector') {
     const codigo = codigoCrudo.trim()
     if (!codigo) return
 
+    origenEscaneoRef.current = origen
     setVariantesParaElegir(null)
     setModoParaElegir(null)
     const coincidencias = articulosPorCodigo(articulosQuery.data ?? [], codigo)
     if (coincidencias.length === 0) {
-      setErrorEscaneo(`No se encontró ningún artículo con el código "${codigo}".`)
+      avisarErrorEscaneo(`No se encontró ningún artículo con el código "${codigo}".`)
     } else if (coincidencias.length === 1) {
       elegirVariante(coincidencias[0], codigo)
     } else {
@@ -544,317 +615,549 @@ export function ComprasPage() {
     setLineas((prev) => prev.filter((_, i) => i !== index))
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Vista: dos columnas — a la izquierda el escáner y la lista, a la derecha proveedor y total.
+  // ---------------------------------------------------------------------------------------------
+
+  const hayLotesCargados = lineas.some((l) => l.lote || l.fechaVencimiento)
+  const mostrarLotes = lotesActivados || hayLotesCargados
+
+  function alternarLotes(activar: boolean) {
+    setLotesActivados(activar)
+    try {
+      localStorage.setItem('compras.mostrarLotes', activar ? '1' : '0')
+    } catch {
+      // Sin almacenamiento disponible: solo dura mientras la pantalla esté abierta.
+    }
+  }
+
+  // Una deuda tiene que quedar a nombre de un proveedor real: no se puede dejar a crédito con el
+  // proveedor por defecto (el genérico, ej. "Proveedor varios").
+  const esCompraACredito = !contadoEfectivo
+  const debeAlProveedorGenerico =
+    esCompraACredito && !!proveedor && !!proveedorPorDefecto && proveedor.id === proveedorPorDefecto.id
+  const puedeRegistrar = !registrarMutation.isPending && !!proveedor && lineas.length > 0 && !debeAlProveedorGenerico
+  const textoBotonRegistrar = registrarMutation.isPending
+    ? 'Registrando…'
+    : !proveedor
+      ? 'Elegí el proveedor'
+      : debeAlProveedorGenerico
+        ? 'Elegí el proveedor al que le debés'
+        : lineas.length === 0
+          ? 'Escaneá un producto'
+          : esCompraACredito
+            ? 'Registrar compra a crédito'
+            : 'Registrar compra'
+  const pagadoAhora = Number(pagado) || 0
+
   return (
-    <Stack spacing={1.5}>
-      <Typography variant="h5" sx={{ fontWeight: 700 }}>
-        Nueva compra
-      </Typography>
+    <Stack spacing={2} sx={sinFlechitasNumericas}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' },
+          gap: 2.5,
+          alignItems: 'start',
+        }}
+      >
+        {/* ===================== Columna izquierda: escáner + lista ===================== */}
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          <Typography variant="h5">Nueva compra</Typography>
 
-      {errorMutacion && <Alert severity="error">{errorMutacion}</Alert>}
+          {errorMutacion && <Alert severity="error">{errorMutacion}</Alert>}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1fr 1fr 1fr' }, gap: 1.5 }}>
-        <EntityAutocomplete
-          label="Proveedor (nombre o NIT)"
-          size="small"
-          queryKey="proveedores-autocomplete-compras"
-          searchFn={buscarProveedoresTexto}
-          getLabel={(p: Proveedor) => p.nombre}
-          getSecondaryLabel={(p: Proveedor) => p.nit ?? undefined}
-          getId={(p: Proveedor) => p.id}
-          value={proveedor}
-          onChange={setProveedor}
-        />
-        <TextField
-          label="Fecha"
-          type="date"
-          size="small"
-          fullWidth
-          value={fecha}
-          onChange={(e) => setFecha(e.target.value)}
-          slotProps={{ inputLabel: { shrink: true } }}
-        />
-        <TextField
-          label="N° comprobante proveedor"
-          size="small"
-          fullWidth
-          placeholder="Ej: Factura 00123"
-          value={referencias}
-          onChange={(e) => setReferencias(e.target.value)}
-        />
-        <TextField
-          label="Pagado ahora"
-          type="number"
-          size="small"
-          fullWidth
-          disabled={contadoEfectivo}
-          value={pagado}
-          onChange={(e) => setPagado(e.target.value)}
-          helperText={contadoEfectivo ? 'Se carga solo (contado)' : '0 = compra a crédito'}
-        />
-      </Box>
+          <Paper variant="outlined" sx={{ ...tarjeta, p: 2 }}>
+            <CampoEscaneo
+              inputRef={scanInputRef}
+              value={codigoEscaneado}
+              onChange={setCodigoEscaneado}
+              onKeyDown={handleScanKeyDown}
+              onEnviar={() => {
+                if (!variantesParaElegir && !modoParaElegir) manejarEnvioEscaneo()
+              }}
+              destello={destelloEscaneo}
+              camaraAbierta={escanerCamaraAbierto}
+              onAlternarCamara={() => setEscanerCamaraAbierto((v) => !v)}
+              placeholder="Escaneá la mercadería que llegó…"
+            />
 
-      <FormControlLabel
-        control={
-          <Checkbox
-            size="small"
-            checked={contadoEfectivo}
-            disabled={!permiteCompraACredito}
-            onChange={(e) => {
-              const checked = e.target.checked
-              setContado(checked)
-              if (!checked) setPagado('0')
-            }}
-          />
-        }
-        label={
-          permiteCompraACredito
-            ? 'Contado (carga el pagado automático)'
-            : 'Contado (este negocio no compra a crédito)'
-        }
-      />
+            <Box sx={{ mt: 1.25, minHeight: 34, display: 'flex', alignItems: 'center' }}>
+              {errorEscaneo ? (
+                <Mensaje tipo="error">{errorEscaneo}</Mensaje>
+              ) : avisoEscaneo ? (
+                <Mensaje tipo="ok">{avisoEscaneo}</Mensaje>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  El lector agrega el artículo solo. Si escaneás el mismo varias veces, suma la cantidad.
+                </Typography>
+              )}
+            </Box>
 
-      <Divider />
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr auto' }, gap: 1.5, mt: 1.5 }}>
+              <EntityAutocomplete
+                label="…o buscar por código o descripción"
+                size="small"
+                queryKey="articulos-autocomplete-compra"
+                searchFn={buscarArticulos}
+                getLabel={(a: Articulo) => etiquetaArticulo(a, permiteCodigoCompartidoEntreArticulos)}
+                getSecondaryLabel={(a: Articulo) => {
+                  const ubicacion = obtenerUbicacion(a)
+                  return `Costo: ${money(a.costo)}${ubicacion ? ` · Ubicación: ${ubicacion}` : ''}`
+                }}
+                getId={(a: Articulo) => a.id}
+                value={articuloParaAgregar}
+                onChange={(a) => {
+                  setArticuloParaAgregar(a)
+                  setModoParaAgregar('caja')
+                  setErrorEscaneo(null)
+                }}
+              />
+              <Button
+                variant="contained"
+                color="success"
+                startIcon={<AddIcon />}
+                onClick={agregarLinea}
+                disabled={!articuloParaAgregar}
+                sx={{ height: 40 }}
+              >
+                Agregar
+              </Button>
+            </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 2fr auto' }, gap: 1.5, alignItems: 'flex-start' }}>
-        <Box
-          component="form"
-          sx={{ display: 'contents' }}
-          onSubmit={(e: FormEvent) => {
-            // Algunos teclados de celular no mandan un Enter "de verdad" al JavaScript con la
-            // tecla "Ir" — en cambio disparan el submit nativo del form que envuelve el campo.
-            // Envolverlo en un <form> de verdad (en vez de depender solo de onKeyDown) hace que
-            // esto funcione en todos los celulares, no solo los que sí mandan bien el Enter.
-            e.preventDefault()
-            if (!variantesParaElegir && !modoParaElegir) manejarEnvioEscaneo()
-          }}
-        >
-          <TextField
-            inputRef={scanInputRef}
-            label="Escanear código de barras"
-            placeholder="Escaneá o escribí el código y Enter"
-            size="small"
-            fullWidth
-            autoComplete="off"
-            value={codigoEscaneado}
-            onChange={(e) => setCodigoEscaneado(e.target.value)}
-            onKeyDown={handleScanKeyDown}
-            error={!!errorEscaneo}
-            helperText={errorEscaneo ?? 'El lector agrega el artículo solo.'}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <BarcodeIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton
-                      size="small"
-                      title={escanerCamaraAbierto ? 'Cerrar cámara' : 'Escanear con la cámara'}
-                      color={escanerCamaraAbierto ? 'primary' : 'default'}
-                      onClick={() => setEscanerCamaraAbierto((v) => !v)}
-                    >
-                      <CameraAltIcon fontSize="small" />
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              },
-              htmlInput: { enterKeyHint: 'go' },
-            }}
-          />
-        </Box>
-        <EntityAutocomplete
-          label="…o buscar por código o descripción"
-          size="small"
-          queryKey="articulos-autocomplete-compra"
-          searchFn={buscarArticulos}
-          getLabel={(a: Articulo) => etiquetaArticulo(a, permiteCodigoCompartidoEntreArticulos)}
-          getSecondaryLabel={(a: Articulo) => {
-            const ubicacion = obtenerUbicacion(a)
-            return `Costo: ${money(a.costo)}${ubicacion ? ` · Ubicación: ${ubicacion}` : ''}`
-          }}
-          getId={(a: Articulo) => a.id}
-          value={articuloParaAgregar}
-          onChange={(a) => {
-            setArticuloParaAgregar(a)
-            setModoParaAgregar('caja')
-            setErrorEscaneo(null)
-          }}
-        />
-        <Button
-          variant="outlined"
-          color="success"
-          size="small"
-          onClick={agregarLinea}
-          disabled={!articuloParaAgregar}
-          sx={{ height: 40 }}
-        >
-          Agregar
-        </Button>
-      </Box>
-
-      {tieneClaveApiIA && (
-        <CapturarFoto
-          label={leerFacturaMutation.isPending ? 'Leyendo factura…' : 'Leer factura con foto'}
-          disabled={leerFacturaMutation.isPending}
-          onFoto={(imagen) => leerFacturaMutation.mutate(imagen)}
-        />
-      )}
-
-      {/* Cámara embebida en la página (no pantalla completa) — la lista de la compra sigue
-          visible mientras se escanea. Se pausa sola mientras el selector de variantes está
-          abierto. */}
-      {escanerCamaraAbierto && (
-        <EscanerCamara
-          onCodigo={procesarCodigo}
-          pausado={!!variantesParaElegir || !!modoParaElegir}
-          onCerrar={() => setEscanerCamaraAbierto(false)}
-        />
-      )}
-
-      {/* Aparece cuando el código escaneado tiene varias variantes (mismo código, distinta
-          talla/color). Apretar el número (o clickear) agrega esa variante — no es un Dialog a
-          propósito, para no interrumpir el flujo de escaneo con un modal. */}
-      {variantesParaElegir && (
-        <SelectorVariantes
-          variantes={variantesParaElegir}
-          stockPorArticulo={stockPorArticulo}
-          onElegir={elegirVariante}
-          onCerrar={() => setVariantesParaElegir(null)}
-        />
-      )}
-
-      {modoParaElegir && (
-        <SelectorModo
-          articulo={modoParaElegir}
-          opciones={[
-            { modo: 'unidad', etiqueta: `Unidad suelta — ${money(costoUnidadSueltaDe(modoParaElegir))}` },
-            { modo: 'caja', etiqueta: `Paquete x${fraccionDe(modoParaElegir)} — ${money(modoParaElegir.costo)}` },
-          ]}
-          porDefecto="caja"
-          onElegir={elegirModo}
-          onCerrar={() => setModoParaElegir(null)}
-        />
-      )}
-
-      {/* Solo aparece para artículos que se compran por paquete (fracción > 1) — el resto de
-          los negocios (ropa, ferretería, etc.) nunca ve este selector. */}
-      {articuloParaAgregar && fraccionDe(articuloParaAgregar) > 1 && (
-        <Box sx={{ maxWidth: 280 }}>
-          <TextField
-            select
-            label="Comprar por"
-            size="small"
-            fullWidth
-            value={modoParaAgregar}
-            onChange={(e) => setModoParaAgregar(e.target.value as ModoVentaCompra)}
-          >
-            <MenuItem value="caja">Paquete (x{fraccionDe(articuloParaAgregar)} — {money(articuloParaAgregar.costo)})</MenuItem>
-            <MenuItem value="unidad">Unidad suelta ({money(costoUnidadSueltaDe(articuloParaAgregar))})</MenuItem>
-          </TextField>
-        </Box>
-      )}
-
-      <TableContainer component={Paper} variant="outlined">
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Artículo</TableCell>
-              {hayFraccionados && <TableCell>Comprado por</TableCell>}
-              <TableCell align="right">Cantidad</TableCell>
-              <TableCell align="right">Costo unit.</TableCell>
-              <TableCell>Lote</TableCell>
-              <TableCell>Vencimiento</TableCell>
-              <TableCell align="right">Subtotal</TableCell>
-              <TableCell align="right" />
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {lineas.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={hayFraccionados ? 8 : 7} align="center" sx={{ py: 3 }}>
-                  <Typography color="text.secondary" variant="body2">
-                    Agregá artículos a la compra.
-                  </Typography>
-                </TableCell>
-              </TableRow>
+            {tieneClaveApiIA && (
+              <Box sx={{ mt: 1.5 }}>
+                <CapturarFoto
+                  label={leerFacturaMutation.isPending ? 'Leyendo factura…' : 'Leer factura con foto'}
+                  disabled={leerFacturaMutation.isPending}
+                  onFoto={(imagen) => leerFacturaMutation.mutate(imagen)}
+                />
+              </Box>
             )}
-            {lineas.map((linea, index) => (
-              <TableRow key={index}>
-                <TableCell>{etiquetaArticulo(linea.articulo, permiteCodigoCompartidoEntreArticulos)}</TableCell>
-                {hayFraccionados && (
-                  <TableCell>
-                    {fraccionDe(linea.articulo) > 1 ? (
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={linea.modo === 'caja' ? `Paquete (x${fraccionDe(linea.articulo)})` : 'Unidad suelta'}
-                      />
-                    ) : (
-                      '—'
-                    )}
-                  </TableCell>
+          </Paper>
+
+          {/* Cámara embebida en la página (no pantalla completa) — la lista de la compra sigue
+              visible mientras se escanea. Se pausa sola mientras el selector de variantes está
+              abierto. */}
+          {escanerCamaraAbierto && (
+            <EscanerCamara
+              onCodigo={(codigo) => procesarCodigo(codigo, 'camara')}
+              pausado={!!variantesParaElegir || !!modoParaElegir}
+              onCerrar={() => setEscanerCamaraAbierto(false)}
+            />
+          )}
+
+          {/* Aparece cuando el código escaneado tiene varias variantes (mismo código, distinta
+              talla/color). Apretar el número (o clickear) agrega esa variante — no es un Dialog a
+              propósito, para no interrumpir el flujo de escaneo con un modal. */}
+          {variantesParaElegir && (
+            <SelectorVariantes
+              variantes={variantesParaElegir}
+              stockPorArticulo={stockPorArticulo}
+              onElegir={elegirVariante}
+              onCerrar={() => setVariantesParaElegir(null)}
+            />
+          )}
+
+          {modoParaElegir && (
+            <SelectorModo
+              articulo={modoParaElegir}
+              opciones={[
+                { modo: 'unidad', etiqueta: `Unidad suelta — ${money(costoUnidadSueltaDe(modoParaElegir))}` },
+                { modo: 'caja', etiqueta: `Paquete x${fraccionDe(modoParaElegir)} — ${money(modoParaElegir.costo)}` },
+              ]}
+              porDefecto="caja"
+              onElegir={elegirModo}
+              onCerrar={() => setModoParaElegir(null)}
+            />
+          )}
+
+          {/* Solo aparece para artículos que se compran por paquete (fracción > 1) — el resto de
+              los negocios (ropa, ferretería, etc.) nunca ve este selector. */}
+          {articuloParaAgregar && fraccionDe(articuloParaAgregar) > 1 && (
+            <Box sx={{ maxWidth: 280 }}>
+              <TextField
+                select
+                label="Comprar por"
+                size="small"
+                fullWidth
+                value={modoParaAgregar}
+                onChange={(e) => setModoParaAgregar(e.target.value as ModoVentaCompra)}
+              >
+                <MenuItem value="caja">Paquete (x{fraccionDe(articuloParaAgregar)} — {money(articuloParaAgregar.costo)})</MenuItem>
+                <MenuItem value="unidad">Unidad suelta ({money(costoUnidadSueltaDe(articuloParaAgregar))})</MenuItem>
+              </TextField>
+            </Box>
+          )}
+
+          {/* Lista de la compra */}
+          <Paper variant="outlined" sx={{ ...tarjeta, overflow: 'hidden' }}>
+            <Stack
+              direction="row"
+              sx={{ px: 2.5, py: 1.25, alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}
+            >
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+                <InventoryIcon color="primary" />
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Mercadería
+                </Typography>
+                <Chip size="small" color="primary" label={lineas.length} sx={{ fontWeight: 700, minWidth: 28 }} />
+              </Stack>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={mostrarLotes}
+                    disabled={hayLotesCargados}
+                    onChange={(e) => alternarLotes(e.target.checked)}
+                  />
+                }
+                label="Lote y vencimiento"
+                sx={{ mr: 0, '& .MuiFormControlLabel-label': { fontSize: '0.875rem' } }}
+              />
+            </Stack>
+
+            <TableContainer sx={{ borderRadius: 0 }}>
+              <Table size="small" sx={{ minWidth: mostrarLotes ? 720 : 520 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ pl: 2.5 }}>Artículo</TableCell>
+                    <TableCell align="center">Cantidad</TableCell>
+                    <TableCell align="right">Costo unit.</TableCell>
+                    {mostrarLotes && <TableCell>Lote / vencimiento</TableCell>}
+                    <TableCell align="right">Subtotal</TableCell>
+                    <TableCell align="right" />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {lineas.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={mostrarLotes ? 6 : 5} align="center" sx={{ py: 6, borderBottom: 0 }}>
+                        <Box
+                          sx={{
+                            width: 64,
+                            height: 64,
+                            mx: 'auto',
+                            mb: 1.5,
+                            borderRadius: '18px',
+                            bgcolor: 'action.selected',
+                            color: 'primary.main',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <InventoryIcon sx={{ fontSize: 32 }} />
+                        </Box>
+                        <Typography sx={{ fontWeight: 700 }}>Todavía no cargaste mercadería</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          Escaneá los productos que llegaron{tieneClaveApiIA ? ' o leé la factura con una foto' : ''}.
+                        </Typography>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {lineas.map((linea, index) => {
+                    // Costo que tenía el artículo antes de esta compra (en la unidad del renglón):
+                    // si el de la factura es distinto, se avisa en el renglón (naranja si subió).
+                    const costoAnterior = linea.modo === 'caja' ? linea.articulo.costo : costoUnidadSueltaDe(linea.articulo)
+                    const cambioCosto = Math.abs(linea.costoUnitario - costoAnterior) >= 0.005 && costoAnterior > 0
+                    const vencimiento = avisoVencimiento(linea.fechaVencimiento)
+                    const esUltima =
+                      !!ultimaLinea &&
+                      ultimaLinea.idArticulo === linea.articulo.id &&
+                      ultimaLinea.modo === linea.modo &&
+                      !linea.lote
+                    return (
+                      <TableRow key={index} sx={esUltima ? resaltadoRenglon(ultimaLinea!.n) : undefined}>
+                        <TableCell sx={{ pl: 2.5 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                            {etiquetaArticulo(linea.articulo, permiteCodigoCompartidoEntreArticulos)}
+                          </Typography>
+                          {fraccionDe(linea.articulo) > 1 && (
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              sx={{ height: 22, mt: 0.5 }}
+                              label={linea.modo === 'caja' ? `Paquete (x${fraccionDe(linea.articulo)})` : 'Unidad suelta'}
+                            />
+                          )}
+                        </TableCell>
+                        <TableCell align="center" sx={{ width: 150, px: 0.5 }}>
+                          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
+                            <IconButton
+                              size="small"
+                              color="primary"
+                              aria-label="Restar uno"
+                              disabled={linea.cantidad <= 1}
+                              onClick={() => {
+                                actualizarLinea(index, { cantidad: linea.cantidad - 1 })
+                                enfocarEscaner()
+                              }}
+                            >
+                              <RemoveIcon fontSize="small" />
+                            </IconButton>
+                            <CampoNumero
+                              size="small"
+                              value={linea.cantidad}
+                              valorVacio={1}
+                              onChange={(cantidad) => actualizarLinea(index, { cantidad })}
+                              sx={{ width: 58 }}
+                              slotProps={{ htmlInput: { min: 1, style: { textAlign: 'center', fontWeight: 700 } } }}
+                            />
+                            <IconButton
+                              size="small"
+                              color="primary"
+                              aria-label="Sumar uno"
+                              onClick={() => {
+                                actualizarLinea(index, { cantidad: linea.cantidad + 1 })
+                                enfocarEscaner()
+                              }}
+                            >
+                              <AddIcon fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        </TableCell>
+                        <TableCell align="right" sx={{ width: 120, px: 0.5 }}>
+                          <CampoNumero
+                            size="small"
+                            value={linea.costoUnitario}
+                            onChange={(costoUnitario) => actualizarLinea(index, { costoUnitario })}
+                            slotProps={{ htmlInput: { style: { textAlign: 'right' } } }}
+                          />
+                          {cambioCosto && (
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                display: 'block',
+                                mt: 0.25,
+                                fontWeight: 600,
+                                color: linea.costoUnitario > costoAnterior ? 'warning.dark' : 'success.dark',
+                              }}
+                            >
+                              {linea.costoUnitario > costoAnterior ? '▲' : '▼'} antes {money(costoAnterior)}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        {mostrarLotes && (
+                          <TableCell sx={{ width: 250 }}>
+                            <Stack direction="row" spacing={1}>
+                              <TextField
+                                size="small"
+                                placeholder="Lote"
+                                value={linea.lote}
+                                onChange={(e) => actualizarLinea(index, { lote: e.target.value })}
+                                sx={{ width: 95 }}
+                                slotProps={{ htmlInput: { 'aria-label': 'Lote' } }}
+                              />
+                              <TextField
+                                size="small"
+                                type="date"
+                                value={linea.fechaVencimiento}
+                                onChange={(e) => actualizarLinea(index, { fechaVencimiento: e.target.value })}
+                                sx={{ width: 145 }}
+                                slotProps={{ htmlInput: { 'aria-label': 'Fecha de vencimiento' } }}
+                              />
+                            </Stack>
+                            {vencimiento && (
+                              <Typography
+                                variant="caption"
+                                sx={{ display: 'block', mt: 0.25, fontWeight: 700, color: vencimiento.vencido ? 'error.main' : 'warning.dark' }}
+                              >
+                                {vencimiento.texto}
+                              </Typography>
+                            )}
+                          </TableCell>
+                        )}
+                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                            {money(linea.cantidad * linea.costoUnitario)}
+                          </Typography>
+                        </TableCell>
+                        <TableCell align="right" sx={{ width: 52 }}>
+                          <IconButton
+                            size="small"
+                            aria-label="Quitar artículo"
+                            onClick={() => {
+                              quitarLinea(index)
+                              enfocarEscaner()
+                            }}
+                            sx={{ color: 'text.secondary', '&:hover': { color: 'warning.dark', bgcolor: '#FFEDD5' } }}
+                          >
+                            <DeleteIcon fontSize="small" />
+                          </IconButton>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+
+            {lineas.length > 0 && (
+              <Stack
+                direction="row"
+                sx={{ px: 2.5, py: 1.5, justifyContent: 'space-between', bgcolor: '#FBFCFE', borderTop: 1, borderColor: 'divider' }}
+              >
+                <Typography variant="body2" color="text.secondary">
+                  {lineas.length} {lineas.length === 1 ? 'artículo' : 'artículos'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Total <b style={{ color: '#0F172A' }}>{money(total)}</b>
+                </Typography>
+              </Stack>
+            )}
+          </Paper>
+        </Stack>
+
+        {/* ===================== Columna derecha: proveedor + total ===================== */}
+        {/* En pantallas anchas queda fija al costado: el total y el botón siempre a la vista. */}
+        <Stack
+          spacing={2}
+          sx={{ position: { lg: 'sticky' }, top: { lg: 88 }, maxHeight: { lg: 'calc(100vh - 108px)' } }}
+        >
+          <Stack
+            spacing={2}
+            sx={{ flex: '1 1 auto', minHeight: 0, overflowY: { lg: 'auto' }, mx: { lg: -0.5 }, px: { lg: 0.5 }, pb: { lg: 0.5 } }}
+          >
+            <Paper variant="outlined" sx={{ ...tarjeta, p: 2 }}>
+              <Stack spacing={1.5}>
+                <EntityAutocomplete
+                  label="Proveedor (nombre o NIT)"
+                  size="small"
+                  queryKey="proveedores-autocomplete-compras"
+                  searchFn={buscarProveedoresTexto}
+                  getLabel={(p: Proveedor) => p.nombre}
+                  getSecondaryLabel={(p: Proveedor) => p.nit ?? undefined}
+                  getId={(p: Proveedor) => p.id}
+                  value={proveedor}
+                  onChange={setProveedor}
+                />
+                <TextField
+                  label="N° comprobante proveedor"
+                  size="small"
+                  fullWidth
+                  placeholder="Ej: Factura 00123"
+                  value={referencias}
+                  onChange={(e) => setReferencias(e.target.value)}
+                />
+              </Stack>
+            </Paper>
+
+            {/* "Contado" / "Pagado ahora" solo si el negocio compra a crédito: si no, la compra
+                siempre se paga completa y no hay nada que elegir. */}
+            {permiteCompraACredito && (
+              <Paper variant="outlined" sx={{ ...tarjeta, p: 2 }}>
+                <Etiqueta>Pago al proveedor</Etiqueta>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={contadoEfectivo}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setContado(checked)
+                        if (!checked) setPagado('0')
+                      }}
+                    />
+                  }
+                  label="Contado (pago todo ahora)"
+                />
+                {!contadoEfectivo && (
+                  <TextField
+                    label="Pagado ahora"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    value={pagado}
+                    onChange={(e) => setPagado(e.target.value)}
+                    helperText="0 = compra a crédito"
+                    sx={{ mt: 1 }}
+                  />
                 )}
-                <TableCell align="right" sx={{ width: 100 }}>
-                  <CampoNumero
-                    size="small"
-                    value={linea.cantidad}
-                    valorVacio={1}
-                    onChange={(cantidad) => actualizarLinea(index, { cantidad })}
-                    slotProps={{ htmlInput: { min: 1, style: { textAlign: 'right' } } }}
-                  />
-                </TableCell>
-                <TableCell align="right" sx={{ width: 120 }}>
-                  <CampoNumero
-                    size="small"
-                    value={linea.costoUnitario}
-                    onChange={(costoUnitario) => actualizarLinea(index, { costoUnitario })}
-                    slotProps={{ htmlInput: { style: { textAlign: 'right' } } }}
-                  />
-                </TableCell>
-                <TableCell sx={{ width: 110 }}>
+              </Paper>
+            )}
+
+            <Paper variant="outlined" sx={{ ...tarjeta, p: 2 }}>
+              <Button
+                size="small"
+                onClick={() => setMasDatosAbierto((v) => !v)}
+                endIcon={masDatosAbierto ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+                sx={{ px: 0.5 }}
+              >
+                Fecha y nota
+                {!masDatosAbierto && (nota || fecha !== hoyISO()) ? ' (cargados)' : ''}
+              </Button>
+              <Collapse in={masDatosAbierto}>
+                <Stack spacing={1.5} sx={{ mt: 1.5 }}>
                   <TextField
-                    size="small"
-                    value={linea.lote}
-                    onChange={(e) => actualizarLinea(index, { lote: e.target.value })}
-                  />
-                </TableCell>
-                <TableCell sx={{ width: 150 }}>
-                  <TextField
-                    size="small"
+                    label="Fecha"
                     type="date"
-                    value={linea.fechaVencimiento}
-                    onChange={(e) => actualizarLinea(index, { fechaVencimiento: e.target.value })}
+                    size="small"
+                    fullWidth
+                    value={fecha}
+                    onChange={(e) => setFecha(e.target.value)}
                     slotProps={{ inputLabel: { shrink: true } }}
                   />
-                </TableCell>
-                <TableCell align="right">{money(linea.cantidad * linea.costoUnitario)}</TableCell>
-                <TableCell align="right">
-                  <IconButton size="small" color="error" onClick={() => quitarLinea(index)}>
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+                  <TextField label="Nota" size="small" fullWidth multiline minRows={1} value={nota} onChange={(e) => setNota(e.target.value)} />
+                </Stack>
+              </Collapse>
+            </Paper>
+          </Stack>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1fr' }, gap: 2, alignItems: 'end' }}>
-        <TextField label="Nota" size="small" fullWidth multiline minRows={1} value={nota} onChange={(e) => setNota(e.target.value)} />
-        <Stack spacing={1} sx={{ alignItems: { xs: 'stretch', sm: 'flex-end' } }}>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            Total: {money(total)}
-          </Typography>
-          <Button
-            variant="contained"
-            size="large"
-            disabled={registrarMutation.isPending || !proveedor || lineas.length === 0}
-            onClick={() => registrarMutation.mutate()}
+          {/* Total + botón principal: siempre a la vista (azul, para no confundirse con el verde
+              de cobrar en Ventas). */}
+          <Paper
+            variant="outlined"
+            sx={{
+              ...tarjeta,
+              p: 2.25,
+              flexShrink: 0,
+              // Compra a crédito: la tarjeta pasa a naranja, imposible confundirla con una normal.
+              bgcolor: esCompraACredito ? '#FFF7ED' : '#EEF3FF',
+              borderColor: esCompraACredito ? '#FDBA74' : '#C9D6FF',
+              borderWidth: esCompraACredito ? 2 : 1,
+            }}
           >
-            {registrarMutation.isPending ? 'Registrando…' : 'Registrar compra'}
-          </Button>
+            {esCompraACredito && (
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1, color: 'warning.dark' }}>
+                <WarningIcon fontSize="small" />
+                <Typography sx={{ fontWeight: 800, letterSpacing: '0.06em', fontSize: '0.85rem' }}>COMPRA A CRÉDITO</Typography>
+              </Stack>
+            )}
+            {esCompraACredito && debeAlProveedorGenerico && (
+              <Alert severity="warning" sx={{ mb: 1 }}>
+                Para dejar deuda, elegí arriba el proveedor real.
+              </Alert>
+            )}
+            <Stack direction="row" sx={{ alignItems: 'flex-end', justifyContent: 'space-between' }}>
+              <Typography sx={{ fontWeight: 600, color: 'text.secondary', pb: 0.5 }}>TOTAL</Typography>
+              <Typography
+                sx={{ fontWeight: 800, fontSize: { xs: '2rem', sm: '2.3rem' }, lineHeight: 1.1, letterSpacing: '-0.03em', color: 'primary.dark' }}
+              >
+                {money(total)}
+              </Typography>
+            </Stack>
+            {esCompraACredito && (
+              <Box sx={{ mt: 1, pt: 1, borderTop: '1px solid #FED7AA' }}>
+                <FilaTotal etiqueta="Paga ahora" valor={money(pagadoAhora)} color="#3A4560" />
+                <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', color: 'warning.dark' }}>
+                  <Typography sx={{ fontWeight: 700 }}>Queda debiendo al proveedor</Typography>
+                  <Typography sx={{ fontWeight: 800, fontSize: '1.3rem' }}>{money(Math.max(0, total - pagadoAhora))}</Typography>
+                </Stack>
+              </Box>
+            )}
+            <Button
+              fullWidth
+              variant="contained"
+              color={esCompraACredito ? 'warning' : 'primary'}
+              size="large"
+              disabled={!puedeRegistrar}
+              onClick={() => registrarMutation.mutate()}
+              startIcon={puedeRegistrar ? <CheckIcon /> : undefined}
+              sx={{ mt: 1.5, minHeight: 58, fontSize: '1.15rem', fontWeight: 800, borderRadius: '14px' }}
+            >
+              {textoBotonRegistrar}
+            </Button>
+          </Paper>
         </Stack>
       </Box>
 
@@ -862,9 +1165,12 @@ export function ComprasPage() {
         open={!!avisoExito}
         autoHideDuration={4000}
         onClose={() => setAvisoExito(null)}
-        message={avisoExito}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      />
+      >
+        <Alert severity="success" variant="filled" onClose={() => setAvisoExito(null)} sx={{ fontWeight: 600 }}>
+          {avisoExito}
+        </Alert>
+      </Snackbar>
 
       <Dialog
         open={!!preciosSugeridos}

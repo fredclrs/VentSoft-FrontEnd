@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
-import { keyframes } from '@mui/material/styles'
+import type { KeyboardEvent } from 'react'
 import Collapse from '@mui/material/Collapse'
 import AddIcon from '@mui/icons-material/Add'
 import RemoveIcon from '@mui/icons-material/Remove'
 import CartIcon from '@mui/icons-material/ShoppingCartOutlined'
 import CheckIcon from '@mui/icons-material/CheckRounded'
-import WarningIcon from '@mui/icons-material/WarningAmberRounded'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import { sonidoAgregado, sonidoError } from '../utils/sonido'
+import { CampoEscaneo, Etiqueta, FilaTotal, Mensaje } from '../components/PuntoDeVenta'
+import WarningIcon from '@mui/icons-material/WarningAmberRounded'
+import { useDestelloEscaneo } from '../hooks/useDestelloEscaneo'
+import { resaltadoRenglon, sinFlechitasNumericas, tarjeta } from '../theme/puntoDeVenta'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -34,7 +36,6 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import DeleteIcon from '@mui/icons-material/DeleteOutlineOutlined'
 import BarcodeIcon from '@mui/icons-material/BarcodeReader'
-import CameraAltIcon from '@mui/icons-material/CameraAlt'
 import { EntityAutocomplete } from '../components/EntityAutocomplete'
 import { SelectorVariantes } from '../components/SelectorVariantes'
 import { SelectorModo } from '../components/SelectorModo'
@@ -108,7 +109,9 @@ export function VentasPage() {
   const [recargoPorcentaje, setRecargoPorcentaje] = useState(0)
   const [montoSaldoAFavor, setMontoSaldoAFavor] = useState('0')
   const [recibido, setRecibido] = useState('')
-  const [contado, setContado] = useState(false)
+  // Arranca SIEMPRE en contado (lo más común) y vuelve a contado después de cada venta: para
+  // fiar hay que elegir "Crédito" a propósito, así nunca queda una venta fiada por accidente.
+  const [contado, setContado] = useState(true)
   const [imprimirComprobante, setImprimirComprobante] = useState(true)
   // Arranca con el formato configurado en Datos del negocio (y se acomoda cuando la
   // configuración termina de cargar); se puede cambiar acá para una venta puntual.
@@ -138,7 +141,7 @@ export function VentasPage() {
   // Respuesta visual al escanear: el cuadro se pinta de verde (agregado) o naranja (error) un
   // instante, y el renglón recién agregado/sumado se resalta. "n" cambia en cada escaneo para que
   // la animación arranque de nuevo aunque sea el mismo artículo.
-  const [destelloEscaneo, setDestelloEscaneo] = useState<{ tipo: 'ok' | 'error'; n: number } | null>(null)
+  const { destello: destelloEscaneo, marcar: marcarDestello } = useDestelloEscaneo()
   const [avisoEscaneo, setAvisoEscaneo] = useState<string | null>(null)
   const [ultimaLinea, setUltimaLinea] = useState<{ idArticulo: number; modo: ModoVentaCompra; n: number } | null>(null)
   const [masDatosAbierto, setMasDatosAbierto] = useState(false)
@@ -304,8 +307,10 @@ export function VentasPage() {
   }, [clientePorDefecto])
 
   function resetearVenta() {
-    // "Contado" e "Imprimir comprobante" quedan como estaban: si el negocio vende
-    // siempre al contado o nunca imprime, no tiene que volver a tildarlo cada venta.
+    // "Imprimir comprobante" queda como estaba (si el negocio nunca imprime, no tiene que
+    // destildarlo en cada venta). "Contado" en cambio vuelve SIEMPRE a contado: si se fió una
+    // vez, la venta siguiente no puede quedar fiada sin querer.
+    setContado(true)
     setCliente(clientePorDefecto)
     setFecha(hoyISO())
     setReferencias('')
@@ -335,16 +340,9 @@ export function VentasPage() {
   function avisarErrorEscaneo(mensaje: string) {
     setErrorEscaneo(mensaje)
     setAvisoEscaneo(null)
-    setDestelloEscaneo((prev) => ({ tipo: 'error', n: (prev?.n ?? 0) + 1 }))
+    marcarDestello('error')
     sonidoError()
   }
-
-  // El verde/naranja del cuadro de escaneo dura un instante y se apaga solo.
-  useEffect(() => {
-    if (!destelloEscaneo) return
-    const id = setTimeout(() => setDestelloEscaneo(null), 900)
-    return () => clearTimeout(id)
-  }, [destelloEscaneo])
 
   /** "Cancelar venta": si no hay nada cargado todavía, resetea directo sin preguntar nada — no
    * hay nada que se pueda perder. Si ya hay artículos en el carrito, primero confirma (mismo
@@ -365,6 +363,7 @@ export function VentasPage() {
   const registrarMutation = useMutation({
     mutationFn: () => {
       if (!cliente || !usuario) throw new Error('Falta seleccionar un cliente.')
+      if (fiaAlClienteGenerico) throw new Error('Elegí el cliente al que le fiás.')
       if (lineas.length === 0) throw new Error('Agregá al menos un artículo.')
       if (mostrarRecibido && !idFormaDePago) throw new Error('Elegí una forma de pago.')
 
@@ -443,8 +442,17 @@ export function VentasPage() {
   // Misma condición que deshabilita el botón "Registrar venta" — se reutiliza para poder
   // completar la venta apretando Enter en el cuadro de escaneo (ver handleScanKeyDown), sin
   // tocar el mouse.
+  // Una deuda tiene que quedar a nombre de alguien: no se puede fiar al cliente por defecto
+  // (el genérico, ej. "Consumidor final"), porque después no habría a quién cobrarle.
+  const esVentaACredito = !contadoEfectivo
+  const fiaAlClienteGenerico =
+    esVentaACredito && !!cliente && !!clientePorDefecto && cliente.id === clientePorDefecto.id
   const puedeRegistrar =
-    !registrarMutation.isPending && !!cliente && lineas.length > 0 && !(mostrarRecibido && !idFormaDePago)
+    !registrarMutation.isPending &&
+    !!cliente &&
+    lineas.length > 0 &&
+    !(mostrarRecibido && !idFormaDePago) &&
+    !fiaAlClienteGenerico
 
   /** Agrega el artículo a la venta; si ya había un renglón de ese artículo en el MISMO modo
    * (paquete o suelto), suma una unidad ahí en vez de duplicar el renglón. */
@@ -454,7 +462,7 @@ export function VentasPage() {
     const nombre = articulo.descripcion ?? articulo.codigo
     setAvisoEscaneo(existente ? `Sumado: ${nombre} (x${existente.cantidad + 1})` : `Agregado: ${nombre}`)
     setUltimaLinea((prev) => ({ idArticulo: articulo.id, modo, n: (prev?.n ?? 0) + 1 }))
-    setDestelloEscaneo((prev) => ({ tipo: 'ok', n: (prev?.n ?? 0) + 1 }))
+    marcarDestello('ok')
     if (origenEscaneoRef.current === 'camara') sonidoAgregado()
     setLineas((prev) => {
       const index = prev.findIndex((l) => l.articulo.id === articulo.id && l.modo === modo)
@@ -639,31 +647,31 @@ export function VentasPage() {
   // puedeRegistrar), y cuánto se cobra cuando ya está todo.
   const motivoNoRegistrar = !cliente
     ? 'Elegí el cliente'
-    : lineas.length === 0
-      ? 'Escaneá un producto'
-      : mostrarRecibido && !idFormaDePago
-        ? 'Elegí la forma de pago'
-        : null
+    : fiaAlClienteGenerico
+      ? 'Elegí el cliente al que le fiás'
+      : lineas.length === 0
+        ? 'Escaneá un producto'
+        : mostrarRecibido && !idFormaDePago
+          ? 'Elegí la forma de pago'
+          : null
   const textoBotonRegistrar = registrarMutation.isPending
     ? 'Registrando…'
-    : (motivoNoRegistrar ?? ((Number(pagado) || 0) > 0 ? `Cobrar ${money(Number(pagado))}` : 'Registrar venta'))
+    : (motivoNoRegistrar ??
+      (esVentaACredito
+        ? 'Registrar venta a crédito'
+        : (Number(pagado) || 0) > 0
+          ? `Cobrar ${money(Number(pagado))}`
+          : 'Registrar venta'))
+  const quedaDebiendo = Math.max(0, totalConRecargo - (Number(montoSaldoAFavor) || 0) - (Number(pagado) || 0))
 
   const saldoAplicado = Number(montoSaldoAFavor) || 0
-  const colorDestello =
-    destelloEscaneo?.tipo === 'ok' ? '#16A34A' : destelloEscaneo?.tipo === 'error' ? '#EA580C' : null
 
   return (
     <Stack
       spacing={2}
       // Sin las flechitas de subir/bajar en los campos numéricos (Recibe, Cantidad, Precio):
       // estorban y la cantidad ya tiene sus botones − / +.
-      sx={{
-        '& input[type=number]': { MozAppearance: 'textfield' },
-        '& input[type=number]::-webkit-outer-spin-button, & input[type=number]::-webkit-inner-spin-button': {
-          WebkitAppearance: 'none',
-          margin: 0,
-        },
-      }}
+      sx={sinFlechitasNumericas}
       // Enter completa la venta parado en CUALQUIER lugar de la pantalla, siempre que ya se
       // pueda registrar — no solo en los campos con su propio atajo (escaneo/recibido).
       // Se ignora si: 1) algún campo de más adentro ya lo manejó a su manera (Cliente/Artículo
@@ -695,70 +703,18 @@ export function VentasPage() {
           {errorMutacion && <Alert severity="error">{errorMutacion}</Alert>}
 
           <Paper variant="outlined" sx={{ ...tarjeta, p: 2 }}>
-            <Box
-              component="form"
-              onSubmit={(e: FormEvent) => {
-                // Algunos teclados de celular no mandan un Enter "de verdad" al JavaScript con la
-                // tecla "Ir" — en cambio disparan el submit nativo del form que envuelve el campo.
-                // Envolverlo en un <form> de verdad (en vez de depender solo de onKeyDown) hace que
-                // esto funcione en todos los celulares, no solo los que sí mandan bien el Enter.
-                e.preventDefault()
+            <CampoEscaneo
+              inputRef={scanInputRef}
+              value={codigoEscaneado}
+              onChange={setCodigoEscaneado}
+              onKeyDown={handleScanKeyDown}
+              onEnviar={() => {
                 if (!variantesParaElegir && !modoParaElegir) manejarEnvioEscaneo()
               }}
-            >
-              <TextField
-                inputRef={scanInputRef}
-                placeholder="Escaneá un producto o escribí el código…"
-                fullWidth
-                autoComplete="off"
-                value={codigoEscaneado}
-                onChange={(e) => setCodigoEscaneado(e.target.value)}
-                onKeyDown={handleScanKeyDown}
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    height: 64,
-                    fontSize: '1.25rem',
-                    fontWeight: 600,
-                    borderRadius: '14px',
-                    bgcolor:
-                      destelloEscaneo?.tipo === 'ok' ? '#F0FDF4' : destelloEscaneo?.tipo === 'error' ? '#FFF7ED' : '#F8FAFF',
-                    boxShadow: colorDestello ? `0 0 0 5px ${colorDestello}33` : 'none',
-                    transition: 'background-color .15s, box-shadow .15s',
-                    '& .MuiOutlinedInput-notchedOutline': {
-                      borderWidth: 2,
-                      borderColor: colorDestello ?? '#C9D6FF',
-                    },
-                    '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
-                      borderColor: colorDestello ?? 'primary.main',
-                    },
-                  },
-                  '& input::placeholder': { fontWeight: 500, fontSize: '1.1rem' },
-                }}
-                slotProps={{
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <BarcodeIcon color="primary" sx={{ fontSize: 30 }} />
-                      </InputAdornment>
-                    ),
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          title={escanerCamaraAbierto ? 'Cerrar cámara' : 'Escanear con la cámara'}
-                          aria-label={escanerCamaraAbierto ? 'Cerrar cámara' : 'Escanear con la cámara'}
-                          color={escanerCamaraAbierto ? 'primary' : 'default'}
-                          onClick={() => setEscanerCamaraAbierto((v) => !v)}
-                          sx={{ border: 1, borderColor: 'divider', borderRadius: '12px', width: 46, height: 46 }}
-                        >
-                          <CameraAltIcon />
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  },
-                  htmlInput: { enterKeyHint: 'go', 'aria-label': 'Escanear código de barras' },
-                }}
-              />
-            </Box>
+              destello={destelloEscaneo}
+              camaraAbierta={escanerCamaraAbierto}
+              onAlternarCamara={() => setEscanerCamaraAbierto((v) => !v)}
+            />
 
             <Box sx={{ mt: 1.25, minHeight: 34, display: 'flex', alignItems: 'center' }}>
               {errorEscaneo ? (
@@ -970,11 +926,7 @@ export function VentasPage() {
                     return (
                       <TableRow
                         key={index}
-                        sx={
-                          esUltima
-                            ? { animation: `${ultimaLinea!.n % 2 === 0 ? destelloA : destelloB} 1.6s ease-out` }
-                            : undefined
-                        }
+                        sx={esUltima ? resaltadoRenglon(ultimaLinea!.n) : undefined}
                       >
                         <TableCell sx={{ pl: 2.5 }}>
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>
@@ -1156,34 +1108,41 @@ export function VentasPage() {
             {/* El checkbox "Contado" solo aparece si el negocio vende a crédito: si no vende, la
                 venta siempre es al contado y no hay nada que elegir. */}
             {permiteVentaACredito && (
-              <Box sx={{ mb: 1.5 }}>
+              <Box sx={{ mb: 2 }}>
                 <FormControlLabel
                   control={
                     <Checkbox
-                      size="small"
                       checked={contadoEfectivo}
                       onChange={(e) => {
                         const checked = e.target.checked
                         setContado(checked)
-                        // Al destildar, vuelve a 0: si no es contado, es fiado/parcial y hay
-                        // que tipear a mano cuánto paga, no dejar pegado el monto de contado.
+                        // Al destildar (crédito), arranca en 0: lo que paga ahora se tipea a mano,
+                        // no queda pegado el monto de contado.
                         if (!checked) setPagado('0')
                       }}
                     />
                   }
                   label="Contado (paga todo ahora)"
+                  sx={{ '& .MuiFormControlLabel-label': { fontWeight: 600 } }}
                 />
-                {!contadoEfectivo && (
-                  <TextField
-                    label="Pagado ahora"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={pagado}
-                    onChange={(e) => setPagado(e.target.value)}
-                    helperText="0 = venta a crédito"
-                    sx={{ mt: 1 }}
-                  />
+                {esVentaACredito && (
+                  <>
+                    <TextField
+                      label="Paga ahora (opcional)"
+                      type="number"
+                      size="small"
+                      fullWidth
+                      value={pagado}
+                      onChange={(e) => setPagado(e.target.value)}
+                      helperText="0 = todo a crédito"
+                      sx={{ mt: 1 }}
+                    />
+                    {fiaAlClienteGenerico && (
+                      <Alert severity="warning" sx={{ mt: 1 }}>
+                        Para fiar, elegí arriba el cliente que queda debiendo.
+                      </Alert>
+                    )}
+                  </>
                 )}
               </Box>
             )}
@@ -1320,9 +1279,20 @@ export function VentasPage() {
               border: 0,
               flexShrink: 0,
               color: '#fff',
-              background: 'linear-gradient(160deg, #0B1B3F 0%, #1E3A8A 100%)',
+              // Venta a crédito: toda la tarjeta en naranja oscuro, imposible confundirla con una
+              // venta normal.
+              background: esVentaACredito
+                ? 'linear-gradient(160deg, #431407 0%, #9A3412 100%)'
+                : 'linear-gradient(160deg, #0B1B3F 0%, #1E3A8A 100%)',
+              transition: 'background .2s',
             }}
           >
+            {esVentaACredito && (
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1, color: '#FED7AA' }}>
+                <WarningIcon fontSize="small" />
+                <Typography sx={{ fontWeight: 800, letterSpacing: '0.06em', fontSize: '0.85rem' }}>VENTA A CRÉDITO</Typography>
+              </Stack>
+            )}
             {/* El subtotal solo se muestra si difiere del total (hay recargo o saldo a favor). */}
             {(recargoPorcentaje > 0 || saldoAplicado > 0) && <FilaTotal etiqueta="Subtotal" valor={money(total)} />}
             {recargoPorcentaje > 0 && (
@@ -1335,6 +1305,15 @@ export function VentasPage() {
                 {money(totalConRecargo)}
               </Typography>
             </Stack>
+            {esVentaACredito && (
+              <Box sx={{ mt: 1, pt: 1, borderTop: '1px solid rgba(255,255,255,0.15)' }}>
+                <FilaTotal etiqueta="Paga ahora" valor={money(Number(pagado) || 0)} color="#FED7AA" />
+                <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', color: '#fff' }}>
+                  <Typography sx={{ fontWeight: 700 }}>Queda debiendo</Typography>
+                  <Typography sx={{ fontWeight: 800, fontSize: '1.35rem' }}>{money(quedaDebiendo)}</Typography>
+                </Stack>
+              </Box>
+            )}
             {/* "Recibe" y el vuelto viven acá (siempre a la vista) porque se usan en casi todas las
                 ventas en efectivo. Solo aparecen cuando hay algo que cobrar en efectivo. */}
             {mostrarCampoRecibido && (
@@ -1424,7 +1403,7 @@ export function VentasPage() {
             <Button
               fullWidth
               variant="contained"
-              color="success"
+              color={esVentaACredito ? 'warning' : 'success'}
               size="large"
               disabled={!puedeRegistrar}
               onClick={() => registrarMutation.mutate()}
@@ -1480,62 +1459,3 @@ export function VentasPage() {
   )
 }
 
-// Estilo común de las tarjetas blancas de la pantalla.
-const tarjeta = {
-  borderRadius: '16px',
-  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.05)',
-}
-
-// Resaltado verde del renglón recién agregado. Son dos animaciones iguales con distinto nombre:
-// alternarlas hace que vuelva a arrancar aunque se escanee el mismo artículo varias veces seguidas.
-const destelloA = keyframes`
-  from { background-color: rgba(22, 163, 74, 0.22); }
-  to { background-color: transparent; }
-`
-const destelloB = keyframes`
-  from { background-color: rgba(22, 163, 74, 0.22); }
-  to { background-color: transparent; }
-`
-
-function Etiqueta({ children }: { children: ReactNode }) {
-  return (
-    <Typography
-      variant="overline"
-      sx={{ display: 'block', color: 'text.secondary', fontWeight: 700, lineHeight: 1.6, mb: 1 }}
-    >
-      {children}
-    </Typography>
-  )
-}
-
-function Mensaje({ tipo, children }: { tipo: 'ok' | 'error'; children: ReactNode }) {
-  return (
-    <Stack
-      direction="row"
-      role="status"
-      sx={{
-        alignItems: 'center',
-        gap: 1,
-        px: 1.5,
-        py: 0.75,
-        borderRadius: '10px',
-        fontWeight: 600,
-        fontSize: '0.9rem',
-        bgcolor: tipo === 'ok' ? '#DCFCE7' : '#FFEDD5',
-        color: tipo === 'ok' ? '#166534' : '#9A3412',
-      }}
-    >
-      {tipo === 'ok' ? <CheckIcon fontSize="small" /> : <WarningIcon fontSize="small" />}
-      {children}
-    </Stack>
-  )
-}
-
-function FilaTotal({ etiqueta, valor, color = '#C7D2EA' }: { etiqueta: string; valor: string; color?: string }) {
-  return (
-    <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 0.5, color, fontSize: '0.9rem' }}>
-      <span>{etiqueta}</span>
-      <span>{valor}</span>
-    </Stack>
-  )
-}

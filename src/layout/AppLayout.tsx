@@ -21,6 +21,7 @@ import Toolbar from '@mui/material/Toolbar'
 import Typography from '@mui/material/Typography'
 import { useTheme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
+import { LogoVentSoft } from '../components/LogoVentSoft'
 import { useAuth } from '../auth/AuthContext'
 import { useConfiguracionEmpresa } from '../hooks/useConfiguracionEmpresa'
 import { filtrarModulosPorPermiso, homeItem, navModules } from './navItems'
@@ -78,9 +79,7 @@ export function AppLayout() {
   const drawerContent = (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Toolbar>
-        <Typography variant="h6" noWrap component="div" color="primary" sx={{ fontWeight: 700 }}>
-          VentSoft
-        </Typography>
+        <LogoVentSoft tamano={32} />
       </Toolbar>
       <Divider />
 
