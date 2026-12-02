@@ -46,7 +46,7 @@ import { EntityAutocomplete } from '../../components/EntityAutocomplete'
 import { BotonImprimirNota } from '../../components/BotonImprimirNota'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { AnularDialog } from '../../components/AnularDialog'
-import { PERMISO_ANULAR } from '../../types/permisos'
+import { PERMISO_ANULAR, PERMISO_VER_GANANCIAS } from '../../types/permisos'
 import { imprimirNotaVenta } from '../../utils/notaVenta'
 import type { FormatoImpresion } from '../../utils/notaVenta'
 import { imprimirExtracto } from '../../utils/imprimirListado'
@@ -64,10 +64,18 @@ interface TarjetaResumen {
   label: string
   valor: string
   color?: 'success.main' | 'warning.main' | 'text.primary'
+  /** Aclaración chiquita debajo del número (ej. "sin contar $800 de productos sin costo"). */
+  nota?: string
 }
 
 export function VentasDelDiaPage() {
   const { usuario, tienePermiso } = useAuth()
+  // El cajero usa esta pantalla para cerrar la caja, pero la ganancia (y lo que delata los
+  // costos) solo la ve quien tenga "Ver ganancias" — el Administrador siempre.
+  const verGanancias = tienePermiso(PERMISO_VER_GANANCIAS)
+  // Borrar un movimiento de caja es sensible (borrar un "saqué 500" hace cerrar una caja a la
+  // que le falta plata): solo quien puede anular. El backend también lo exige.
+  const puedeBorrarMovimientos = tienePermiso(PERMISO_ANULAR)
   const queryClient = useQueryClient()
   const { nombreNegocio, simboloMoneda, money, permiteCodigoCompartidoEntreArticulos, permiteVentaACredito } =
     useConfiguracionEmpresa()
@@ -244,6 +252,12 @@ export function VentasDelDiaPage() {
     let totalCobrado = 0
     let gananciaBruta = 0
     let hayCostoAproximado = false
+    // Productos vendidos SIN costo cargado (costo 0): típico de un artículo genérico tipo
+    // "Verdura" al que se le pone el precio a mano, o de uno al que se olvidaron de cargarle el
+    // costo. No entran en la ganancia (si no, TODO lo cobrado por ellos contaría como ganancia y
+    // el número saldría inflado): se muestran aparte, con lo vendido de cada uno.
+    let vendidoSinCosto = 0
+    const sinCostoPorArticulo = new Map<number, number>()
 
     for (const venta of ventasActivas) {
       totalVendido += venta.total
@@ -251,17 +265,43 @@ export function VentasDelDiaPage() {
       for (const d of venta.detalles) {
         // El costo se congeló en el renglón al momento de vender (ver DetalleVenta.CostoUnitario)
         // — es el exacto de ese día. Solo en ventas viejas (de antes de guardar ese dato) no está
-        // disponible, y ahí se cae de vuelta al costo ACTUAL del artículo como aproximación.
-        if (d.costoUnitario == null) hayCostoAproximado = true
-        const costo = d.costoUnitario ?? articuloPorId.get(d.idArticulo)?.costo ?? 0
+        // disponible, y ahí se cae de vuelta al costo ACTUAL del artículo como aproximación
+        // (Articulo.costo es por paquete completo: se divide por fraccion para llevarlo a unidad,
+        // igual que hace el backend al registrar la venta).
+        let costo = d.costoUnitario
+        if (costo == null) {
+          hayCostoAproximado = true
+          const articulo = articuloPorId.get(d.idArticulo)
+          costo = articulo ? articulo.costo / (articulo.fraccion > 0 ? articulo.fraccion : 1) : 0
+        }
+        if (costo <= 0) {
+          vendidoSinCosto += d.subTotal
+          sinCostoPorArticulo.set(d.idArticulo, (sinCostoPorArticulo.get(d.idArticulo) ?? 0) + d.subTotal)
+          continue
+        }
         // subTotal (no precioUnitario × cantidad): ya trae restado el descuento del renglón
         // (ej. promoción 2x500), que es lo que realmente entró.
         gananciaBruta += d.subTotal - costo * d.cantidad
       }
     }
 
-    return { totalVendido, totalCobrado, totalPorCobrar: totalVendido - totalCobrado, gananciaBruta, hayCostoAproximado }
-  }, [ventasActivas, articuloPorId])
+    const detalleSinCosto = [...sinCostoPorArticulo.entries()]
+      .map(([idArticulo, monto]) => ({
+        nombre: etiquetaArticuloDeRenglon(articuloPorId.get(idArticulo), idArticulo, permiteCodigoCompartidoEntreArticulos),
+        monto,
+      }))
+      .sort((a, b) => b.monto - a.monto)
+
+    return {
+      totalVendido,
+      totalCobrado,
+      totalPorCobrar: totalVendido - totalCobrado,
+      gananciaBruta,
+      hayCostoAproximado,
+      vendidoSinCosto,
+      detalleSinCosto,
+    }
+  }, [ventasActivas, articuloPorId, permiteCodigoCompartidoEntreArticulos])
 
   // Efectivo real que debería haber en la caja hoy — para negocios que venden solo al contado.
   // NO es lo mismo que "Total cobrado": ese incluye plata que en realidad no entró hoy (saldo a
@@ -305,11 +345,17 @@ export function VentasDelDiaPage() {
       valor: `${money(totales.totalPorCobrar)}`,
       color: totales.totalPorCobrar > 0 ? 'warning.main' : 'success.main',
     },
-    {
-      label: totales.hayCostoAproximado ? 'Ganancia bruta estimada' : 'Ganancia bruta',
-      valor: `${money(totales.gananciaBruta)}`,
-      color: 'success.main',
-    },
+    ...(verGanancias
+      ? [
+          {
+            label: totales.hayCostoAproximado ? 'Ganancia bruta estimada' : 'Ganancia bruta',
+            valor: `${money(totales.gananciaBruta)}`,
+            color: 'success.main' as const,
+            nota:
+              totales.vendidoSinCosto > 0 ? `Sin contar ${money(totales.vendidoSinCosto)} de productos sin costo` : undefined,
+          },
+        ]
+      : []),
   ]
 
   function imprimirNota(venta: Venta, formato: FormatoImpresion) {
@@ -391,10 +437,22 @@ export function VentasDelDiaPage() {
             { label: 'Total vendido', valor: `${money(totales.totalVendido)}` },
             { label: 'Total cobrado', valor: `${money(totales.totalCobrado)}` },
             { label: 'Por cobrar', valor: `${money(totales.totalPorCobrar)}` },
-            {
-              label: totales.hayCostoAproximado ? 'Ganancia bruta estimada' : 'Ganancia bruta',
-              valor: `${money(totales.gananciaBruta)}`,
-            },
+            ...(verGanancias
+              ? [
+                  {
+                    label: totales.hayCostoAproximado ? 'Ganancia bruta estimada' : 'Ganancia bruta',
+                    valor: `${money(totales.gananciaBruta)}`,
+                  },
+                ]
+              : []),
+            ...(verGanancias && totales.vendidoSinCosto > 0
+              ? [
+                  {
+                    label: 'Vendido sin costo cargado (no entra en la ganancia)',
+                    valor: `${money(totales.vendidoSinCosto)}`,
+                  },
+                ]
+              : []),
             { label: 'Efectivo que debería haber en la caja', valor: `${money(efectivoEnCaja)}` },
             { label: 'Cobrado por Tarjeta/QR/otros', valor: `${money(cobradoPorOtrosMedios)}` },
             ...(ventasAnuladas.length > 0
@@ -416,7 +474,9 @@ export function VentasDelDiaPage() {
           Ventas del día
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Lo vendido en un día puntual: total recaudado, cobrado y ganancia estimada.
+          {verGanancias
+            ? 'Lo vendido en un día puntual: total recaudado, cobrado, caja y ganancia estimada.'
+            : 'Lo vendido en un día puntual: total recaudado, cobrado y cuánto debería haber en la caja.'}
         </Typography>
       </div>
 
@@ -509,7 +569,7 @@ export function VentasDelDiaPage() {
 
       {!cargando && !hayError && (
         <>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, 1fr)' }, gap: 2 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: `repeat(${tarjetas.length}, 1fr)` }, gap: 2 }}>
             {tarjetas.map((t) => (
               <Paper key={t.label} variant="outlined" sx={{ p: 2 }}>
                 <Typography variant="caption" color="text.secondary">
@@ -518,6 +578,11 @@ export function VentasDelDiaPage() {
                 <Typography variant="h6" sx={{ fontWeight: 700, color: t.color }}>
                   {t.valor}
                 </Typography>
+                {t.nota && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3 }}>
+                    {t.nota}
+                  </Typography>
+                )}
               </Paper>
             ))}
           </Box>
@@ -589,16 +654,19 @@ export function VentasDelDiaPage() {
                       {m.tipo === 'ENTRADA' ? '+' : '−'}
                       {money(m.monto)}
                     </Typography>
-                    <IconButton
-                      size="small"
-                      color="error"
-                      onClick={() => {
-                        setErrorMovimiento(null)
-                        setMovimientoAEliminar(m)
-                      }}
-                    >
-                      <DeleteIcon fontSize="small" />
-                    </IconButton>
+                    {puedeBorrarMovimientos && (
+                      <IconButton
+                        size="small"
+                        color="error"
+                        title="Borrar movimiento"
+                        onClick={() => {
+                          setErrorMovimiento(null)
+                          setMovimientoAEliminar(m)
+                        }}
+                      >
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    )}
                   </Stack>
                 ))}
               </Stack>
@@ -614,7 +682,17 @@ export function VentasDelDiaPage() {
             </Alert>
           )}
 
-          {totales.hayCostoAproximado && (
+          {verGanancias && totales.vendidoSinCosto > 0 && (
+            <Alert severity="info">
+              Se vendieron <strong>{money(totales.vendidoSinCosto)}</strong> de productos{' '}
+              <strong>sin costo cargado</strong>:{' '}
+              {totales.detalleSinCosto.map((p) => `${p.nombre} ${money(p.monto)}`).join(' · ')}. Eso no entra en la
+              ganancia bruta, porque el sistema no sabe cuánto te costaron (sí cuenta para la caja). Si alguno es un
+              producto con costo conocido, cargalo en Artículos y las próximas ventas ya lo van a sumar.
+            </Alert>
+          )}
+
+          {verGanancias && totales.hayCostoAproximado && (
             <Alert severity="info">
               Alguna de estas ventas es de antes de que el sistema empezara a guardar el costo exacto de cada
               venta: para esas se usa el costo <strong>actual</strong> del artículo como aproximación. Las ventas

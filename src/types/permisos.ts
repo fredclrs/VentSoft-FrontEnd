@@ -13,6 +13,7 @@ export const PERMISO_ENTREGAS = 'entregas'
 export const PERMISO_LIQUIDACIONES = 'liquidaciones'
 export const PERMISO_VENTAS_POR_VENDEDOR = 'ventas_vendedor'
 export const PERMISO_ANULAR = 'anular'
+export const PERMISO_VER_GANANCIAS = 'ver_ganancias'
 
 /** Para el formulario de Usuarios: qué le puede tildar el Administrador a cada usuario. */
 export const OPCIONES_PERMISOS: { value: string; label: string; descripcion: string }[] = [
@@ -23,13 +24,14 @@ export const OPCIONES_PERMISOS: { value: string; label: string; descripcion: str
   { value: PERMISO_PAGOS, label: 'Pagos', descripcion: 'Registrar pagos a proveedores.' },
   { value: PERMISO_CUENTAS_POR_PAGAR, label: 'Cuentas por pagar', descripcion: 'Ver cuánto se le debe a cada proveedor.' },
   { value: PERMISO_INVENTARIO, label: 'Inventario', descripcion: 'Crear/editar artículos, familias, características y promociones.' },
-  { value: PERMISO_VENTAS_DEL_DIA, label: 'Ventas del día', descripcion: 'Ver el cierre del día: total vendido, cobrado y ganancia estimada.' },
+  { value: PERMISO_VENTAS_DEL_DIA, label: 'Ventas del día', descripcion: 'Hacer el cierre de caja: total vendido, cobrado, efectivo en caja y agregar entradas/salidas de plata.' },
+  { value: PERMISO_VER_GANANCIAS, label: 'Ver ganancias', descripcion: 'Ver la ganancia bruta en Ventas del día. Sin este permiso el cajero hace el cierre igual, pero no ve cuánto gana el negocio.' },
   { value: PERMISO_USUARIOS, label: 'Usuarios', descripcion: 'Crear/editar usuarios y sus permisos.' },
   { value: PERMISO_CONFIGURACION, label: 'Configuración', descripcion: 'Formas de pago, Temporadas/campañas, Tipos de bien y Datos del negocio.' },
   { value: PERMISO_ENTREGAS, label: 'Entregas (pago en especie)', descripcion: 'Registrar entregas de bienes (ej: grano, maquinaria) que un cliente trae para pagar su deuda.' },
   { value: PERMISO_LIQUIDACIONES, label: 'Liquidaciones', descripcion: 'Fijar el precio de las entregas pendientes y aplicarlas contra la deuda del cliente.' },
   { value: PERMISO_VENTAS_POR_VENDEDOR, label: 'Ventas por vendedor', descripcion: 'Ver las ventas de todos los vendedores: ranking de desempeño, historial por vendedor y trazabilidad por artículo.' },
-  { value: PERMISO_ANULAR, label: 'Anular ventas y compras', descripcion: 'Anular una venta o compra cargada por error (queda registrado quién, cuándo y por qué). Darlo solo a gente de confianza.' },
+  { value: PERMISO_ANULAR, label: 'Anular ventas y compras', descripcion: 'Anular una venta o compra cargada por error (queda registrado quién, cuándo y por qué) y borrar movimientos de caja. Darlo solo a gente de confianza.' },
 ]
 
 /**
