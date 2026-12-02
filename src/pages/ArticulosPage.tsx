@@ -893,7 +893,7 @@ export function ArticulosPage() {
   const guardarVariantesMutation = useMutation({
     mutationFn: async () => {
       const filas = esProductoSinVariantes ? filasVariantes : filasVariantes.filter((f) => tamanoDeFila(f))
-      if (filas.length === 0) throw new Error('Agregá al menos una variante con alguna característica (talla, color, etc.).')
+      if (filas.length === 0) throw new Error('Agregá al menos una variante con alguna característica (talla, color, medida, etc.).')
 
       const resultados = await Promise.allSettled(
         filas.map((fila) =>
@@ -1064,7 +1064,7 @@ export function ArticulosPage() {
                         <EditIcon fontSize="small" />
                       </IconButton>
                       {permiteCodigoCompartidoEntreArticulos ? (
-                        <IconButton size="small" title="Agregar variante (talla/color)" onClick={() => abrirAgregarVariante(grupo)}>
+                        <IconButton size="small" title="Agregar variante" onClick={() => abrirAgregarVariante(grupo)}>
                           <AddIcon fontSize="small" />
                         </IconButton>
                       ) : (
@@ -1121,7 +1121,7 @@ export function ArticulosPage() {
                       >
                         <BarcodeIcon fontSize="small" />
                       </IconButton>
-                      <IconButton size="small" title="Agregar variante (talla/color)" onClick={() => abrirAgregarVariante(grupo)}>
+                      <IconButton size="small" title="Agregar variante" onClick={() => abrirAgregarVariante(grupo)}>
                         <AddIcon fontSize="small" />
                       </IconButton>
                       <IconButton size="small" title="Editar descripción/familia del grupo" onClick={() => abrirEditarGrupo(grupo)}>
@@ -1531,8 +1531,8 @@ export function ArticulosPage() {
             {errorVariantes && <Alert severity="error">{errorVariantes}</Alert>}
             <Alert severity="info">
               {grupoOrigen
-                ? 'Código, Descripción y Familia son los del grupo (no se pueden cambiar acá). Agregá abajo la nueva talla/color — podés sumar más de una a la vez.'
-                : 'Cargá los datos una sola vez y agregá abajo cada variante (talla, color, o lo que corresponda) — se crea un Artículo por fila, todos con el mismo código. Arranca sin stock: se carga después por Compras o Ajuste de stock.'}
+                ? 'Código, Descripción y Familia son los del grupo (no se pueden cambiar acá). Agregá abajo la nueva variante (talla, color, medida…) — podés sumar más de una a la vez.'
+                : 'Cargá los datos una sola vez y agregá abajo cada variante (talla, color, medida, sabor o lo que corresponda) — se crea un Artículo por fila, todos con el mismo código. Arranca sin stock: se carga después por Compras o Ajuste de stock.'}
             </Alert>
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 2fr' }, gap: 2 }}>
@@ -1652,8 +1652,8 @@ export function ArticulosPage() {
               <Typography variant="subtitle2">Variantes</Typography>
               {!grupoOrigen && (
                 <Typography variant="caption" color="text.secondary">
-                  Una variante por cada talla o color. Si el producto no tiene variantes (una gorra, un cinto),
-                  dejá la única variante sin valor y se guarda como producto común.
+                  Una variante por cada versión del producto (talla, color, medida, sabor…). Si el producto
+                  tiene una sola versión, dejá la variante sin valor y se guarda como producto común.
                 </Typography>
               )}
             </div>
@@ -1755,13 +1755,13 @@ export function ArticulosPage() {
                 {variantesConRepetida.length === 1
                   ? `La variante ${variantesConRepetida[0]} tiene`
                   : `Las variantes ${variantesConRepetida.join(', ')} tienen`}{' '}
-                la misma característica dos veces (ej. dos tallas en el mismo recuadro). Cada talla o color va en su
-                propia variante: quitá la repetida y usá <strong>Agregar variante</strong>.
+                la misma característica dos veces en el mismo recuadro. Cada versión (una talla, un color, una
+                medida…) va en su propia variante: quitá la repetida y usá <strong>Agregar variante</strong>.
               </Alert>
             )}
             {variantesSinValor.length > 0 && filasVariantes.length > 1 && (
               <Alert severity="warning">
-                Falta escribir el valor (talla, color…) en{' '}
+                Falta escribir el valor (talla, color, medida…) en{' '}
                 {variantesSinValor.length === 1
                   ? `la variante ${variantesSinValor[0]}`
                   : `las variantes ${variantesSinValor.join(', ')}`}
@@ -1850,7 +1850,7 @@ export function ArticulosPage() {
             {errorGrupo && <Alert severity="error">{errorGrupo}</Alert>}
             <Alert severity="info">
               Código, Descripción, Familia y Stock mínimo/ideal se actualizan en las{' '}
-              {grupoEnEdicion?.articulos.length} variantes de este grupo a la vez — talla/color,
+              {grupoEnEdicion?.articulos.length} variantes de este grupo a la vez — sus características,
               precio, costo y el stock actual de cada una no se tocan. Si cambiás el código a uno
               que ya usa otro producto con otra descripción/familia, se va a rechazar (misma
               validación que al dar de alta).
