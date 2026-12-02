@@ -595,9 +595,35 @@ export function ArticulosPage() {
       stockMinimo: undefined,
       stockIdeal: undefined,
     })
-    setFilasVariantes([FILA_VARIANTE_VACIA])
+    setFilasVariantes([nuevaFilaVariante()])
     setErrorVariantes(null)
     setDialogVariantesAbierto(true)
+  }
+
+  /** Fila de variante lista para escribir: trae ya las MISMAS características que la anterior
+   * (Talla, Color…) con el valor vacío, así solo se escribe "39". Antes cada variante nueva
+   * venía sin ninguna característica, había que tocar "Agregar característica" en cada una, y
+   * si no se hacía la variante no contaba y se salteaba al guardar sin avisar. La primera fila
+   * arranca con la primera característica del negocio. */
+  function nuevaFilaVariante(modelo?: Pick<FilaVariante, 'caracteristicas'>): FilaVariante {
+    const base = modelo?.caracteristicas.length
+      ? modelo.caracteristicas
+      : caracteristicasQuery.data?.slice(0, 1).map((c) => ({
+          id: 0,
+          idCaracteristica: c.id,
+          nombreCaracteristica: c.nombreCaracteristica,
+          valor: '',
+        })) ?? []
+    return {
+      caracteristicas: base.map((c) => ({
+        id: 0,
+        idCaracteristica: c.idCaracteristica,
+        nombreCaracteristica: c.nombreCaracteristica,
+        valor: '',
+      })),
+      costoOverride: null,
+      precioOverride: null,
+    }
   }
 
   /** Suma una o más variantes (talla/color) a un grupo que ya existe — Código, Descripción y
@@ -615,7 +641,8 @@ export function ArticulosPage() {
       stockMinimo: base.stockMinimo ?? undefined,
       stockIdeal: base.stockIdeal ?? undefined,
     })
-    setFilasVariantes([FILA_VARIANTE_VACIA])
+    // Con las mismas características que ya usa el grupo (ej. Talla + Color).
+    setFilasVariantes([nuevaFilaVariante({ caracteristicas: base.caracteristicas ?? [] })])
     setErrorVariantes(null)
     setDialogVariantesAbierto(true)
   }
@@ -777,10 +804,26 @@ export function ArticulosPage() {
     return baseVariantes.precio
   }
 
+  // Variantes sin ningún valor escrito (no se pueden guardar: no tendrían talla/color) y
+  // variantes con la misma característica dos veces (Talla 38 y Talla 39 en el MISMO recuadro:
+  // crearía UN artículo "38 · 39" en vez de dos). Las dos frenan el Guardar con un aviso, en
+  // vez de saltearlas o guardarlas mal sin decir nada.
+  const variantesSinValor = filasVariantes
+    .map((f, i) => (tamanoDeFila(f) ? null : i + 1))
+    .filter((n): n is number => n != null)
+  const variantesConRepetida = filasVariantes
+    .map((f, i) => {
+      const ids = f.caracteristicas.map((c) => c.idCaracteristica)
+      return new Set(ids).size !== ids.length ? i + 1 : null
+    })
+    .filter((n): n is number => n != null)
+  const cantidadVariantesListas = filasVariantes.length - variantesSinValor.length
+
   const camposObligatoriosVariantesCompletos =
     baseVariantes.codigo.trim() &&
     baseVariantes.idFamilia > 0 &&
-    filasVariantes.some((f) => tamanoDeFila(f)) &&
+    variantesSinValor.length === 0 &&
+    variantesConRepetida.length === 0 &&
     (baseVariantes.margenGanancia == null || baseVariantes.margenGanancia < 100)
 
   const guardarVariantesMutation = useMutation({
@@ -1538,6 +1581,10 @@ export function ArticulosPage() {
               {filasVariantes.map((fila, index) => (
                 <Paper key={index} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack spacing={1}>
+                    <Typography variant="subtitle2" color="primary">
+                      Variante {index + 1}
+                      {tamanoDeFila(fila) ? ` · ${tamanoDeFila(fila)}` : ''}
+                    </Typography>
                     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: '1fr 1fr auto' }, gap: 1.5, alignItems: 'flex-start' }}>
                       <CampoNumero
                         label="Costo"
@@ -1614,11 +1661,30 @@ export function ArticulosPage() {
                 </Paper>
               ))}
             </Stack>
+            {variantesConRepetida.length > 0 && (
+              <Alert severity="error">
+                {variantesConRepetida.length === 1
+                  ? `La variante ${variantesConRepetida[0]} tiene`
+                  : `Las variantes ${variantesConRepetida.join(', ')} tienen`}{' '}
+                la misma característica dos veces (ej. dos tallas en el mismo recuadro). Cada talla o color va en su
+                propia variante: quitá la repetida y usá <strong>Agregar variante</strong>.
+              </Alert>
+            )}
+            {variantesSinValor.length > 0 && filasVariantes.length > 1 && (
+              <Alert severity="warning">
+                Falta escribir el valor (talla, color…) en{' '}
+                {variantesSinValor.length === 1
+                  ? `la variante ${variantesSinValor[0]}`
+                  : `las variantes ${variantesSinValor.join(', ')}`}
+                . Completalo o quitá esa variante con el tachito.
+              </Alert>
+            )}
             <Button
               startIcon={<AddIcon />}
+              variant="outlined"
               size="small"
               sx={{ alignSelf: 'flex-start' }}
-              onClick={() => setFilasVariantes((prev) => [...prev, FILA_VARIANTE_VACIA])}
+              onClick={() => setFilasVariantes((prev) => [...prev, nuevaFilaVariante(prev[prev.length - 1])])}
             >
               Agregar variante
             </Button>
@@ -1631,7 +1697,9 @@ export function ArticulosPage() {
             disabled={guardarVariantesMutation.isPending || !camposObligatoriosVariantesCompletos}
             onClick={() => guardarVariantesMutation.mutate()}
           >
-            {guardarVariantesMutation.isPending ? 'Guardando…' : `Guardar (${filasVariantes.filter((f) => tamanoDeFila(f)).length})`}
+            {guardarVariantesMutation.isPending
+              ? 'Guardando…'
+              : `Guardar ${cantidadVariantesListas} ${cantidadVariantesListas === 1 ? 'variante' : 'variantes'}`}
           </Button>
         </DialogActions>
       </Dialog>
