@@ -887,17 +887,22 @@ export function ArticulosPage() {
         <Typography variant="h5" sx={{ fontWeight: 700 }}>
           Artículos
         </Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
           {tieneClaveApiIA && (
             <Button variant="outlined" onClick={() => setDialogListaTextoAbierto(true)}>
               Cargar con lista de texto
             </Button>
           )}
-          <Button
-            startIcon={<AddIcon />}
-            variant="contained"
-            onClick={permiteCodigoCompartidoEntreArticulos ? abrirNuevoConVariantes : abrirNuevo}
-          >
+          {/* Con código compartido hay DOS altas: la de variantes (talla/color, crea varios
+              artículos con el mismo código) y la común, para un producto que no tiene variantes
+              (una gorra, un cinto). Antes "Nuevo artículo" abría siempre la de variantes, que
+              exige talla/color en cada fila: un producto sin variantes no se podía guardar. */}
+          {permiteCodigoCompartidoEntreArticulos && (
+            <Button startIcon={<AddIcon />} variant="outlined" onClick={abrirNuevoConVariantes}>
+              Nuevo con variantes
+            </Button>
+          )}
+          <Button startIcon={<AddIcon />} variant="contained" onClick={abrirNuevo}>
             Nuevo artículo
           </Button>
         </Stack>
@@ -1444,7 +1449,7 @@ export function ArticulosPage() {
         fullWidth
         fullScreen={isMobile}
       >
-        <DialogTitle>{grupoOrigen ? `Agregar variante — ${grupoOrigen.codigo}` : 'Nuevo artículo'}</DialogTitle>
+        <DialogTitle>{grupoOrigen ? `Agregar variante — ${grupoOrigen.codigo}` : 'Nuevo artículo con variantes'}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {errorVariantes && <Alert severity="error">{errorVariantes}</Alert>}
