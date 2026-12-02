@@ -557,7 +557,13 @@ export function ArticulosPage() {
       imagen: articulo.imagen ?? '',
       idFamilia: articulo.idFamilia,
       idPromocion: articulo.idPromocion ?? undefined,
-      caracteristicas: articulo.caracteristicas.map((c) => ({ ...c, id: 0, valor: '' })),
+      // Los valores se vacían (son lo que cambia), salvo la Ubicación: uno parecido suele
+      // estar guardado en el mismo lugar.
+      caracteristicas: articulo.caracteristicas.map((c) => ({
+        ...c,
+        id: 0,
+        valor: esCaracteristicaUbicacion(c.nombreCaracteristica) ? c.valor : '',
+      })),
     })
     setErrorMutacion(null)
     setDialogAbierto(true)
@@ -1057,15 +1063,11 @@ export function ArticulosPage() {
                       <IconButton size="small" title="Editar" onClick={() => abrirEdicion(articulo)}>
                         <EditIcon fontSize="small" />
                       </IconButton>
-                      {permiteCodigoCompartidoEntreArticulos ? (
-                        <IconButton size="small" title="Agregar variante" onClick={() => abrirAgregarVariante(grupo)}>
-                          <AddIcon fontSize="small" />
-                        </IconButton>
-                      ) : (
-                        <IconButton size="small" title="Duplicar artículo" onClick={() => abrirDuplicado(articulo)}>
-                          <ContentCopyIcon fontSize="small" />
-                        </IconButton>
-                      )}
+                      {/* Duplicar siempre (copiar uno parecido y cambiar lo que difiere); "Agregar
+                          variante" está dentro de Editar, ver el diálogo del artículo. */}
+                      <IconButton size="small" title="Duplicar artículo" onClick={() => abrirDuplicado(articulo)}>
+                        <ContentCopyIcon fontSize="small" />
+                      </IconButton>
                       <IconButton
                         size="small"
                         color="error"
@@ -1501,6 +1503,23 @@ export function ArticulosPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
+          {/* "Agregar variante" vive acá (al editar) y no como ícono en la lista: en la lista
+              queda "Duplicar", que sirve para cualquier negocio. Cierra esta edición sin guardar
+              y abre la ventana de variantes con Código/Descripción/Familia de este artículo. */}
+          {permiteCodigoCompartidoEntreArticulos && articuloEnEdicion && (
+            <Button
+              startIcon={<AddIcon />}
+              sx={{ mr: 'auto' }}
+              onClick={() => {
+                const grupo = grupos.find((g) => g.articulos.some((a) => a.id === articuloEnEdicion.id))
+                if (!grupo) return
+                cerrarDialog()
+                abrirAgregarVariante(grupo)
+              }}
+            >
+              Agregar variante
+            </Button>
+          )}
           <Button onClick={cerrarDialog}>Cancelar</Button>
           <Button
             variant="contained"
