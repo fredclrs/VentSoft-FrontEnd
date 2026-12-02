@@ -877,18 +877,22 @@ export function ArticulosPage() {
       return new Set(ids).size !== ids.length ? i + 1 : null
     })
     .filter((n): n is number => n != null)
+  // Producto sin variantes (una gorra, un cinto): una sola fila y sin ningún valor escrito. Se
+  // guarda como un artículo común, con Tamaño "Único" (la base exige Tamaño). Solo al crear un
+  // producto nuevo: al sumar variantes a un grupo existente sí hace falta la talla/color.
+  const esProductoSinVariantes = !grupoOrigen && filasVariantes.length === 1 && variantesSinValor.length === 1
   const cantidadVariantesListas = filasVariantes.length - variantesSinValor.length
 
   const camposObligatoriosVariantesCompletos =
     baseVariantes.codigo.trim() &&
     baseVariantes.idFamilia > 0 &&
-    variantesSinValor.length === 0 &&
+    (variantesSinValor.length === 0 || esProductoSinVariantes) &&
     variantesConRepetida.length === 0 &&
     (baseVariantes.margenGanancia == null || baseVariantes.margenGanancia < 100)
 
   const guardarVariantesMutation = useMutation({
     mutationFn: async () => {
-      const filas = filasVariantes.filter((f) => tamanoDeFila(f))
+      const filas = esProductoSinVariantes ? filasVariantes : filasVariantes.filter((f) => tamanoDeFila(f))
       if (filas.length === 0) throw new Error('Agregá al menos una variante con alguna característica (talla, color, etc.).')
 
       const resultados = await Promise.allSettled(
@@ -896,7 +900,7 @@ export function ArticulosPage() {
           articulosApi.create({
             codigo: baseVariantes.codigo,
             descripcion: baseVariantes.descripcion,
-            tamano: tamanoDeFila(fila),
+            tamano: tamanoDeFila(fila) || 'Único',
             unidadMedida: '',
             fraccion: 1,
             precio: precioEfectivo(fila),
@@ -953,16 +957,14 @@ export function ArticulosPage() {
               Cargar con lista de texto
             </Button>
           )}
-          {/* Con código compartido hay DOS altas: la de variantes (talla/color, crea varios
-              artículos con el mismo código) y la común, para un producto que no tiene variantes
-              (una gorra, un cinto). Antes "Nuevo artículo" abría siempre la de variantes, que
-              exige talla/color en cada fila: un producto sin variantes no se podía guardar. */}
-          {permiteCodigoCompartidoEntreArticulos && (
-            <Button startIcon={<AddIcon />} variant="outlined" onClick={abrirNuevoConVariantes}>
-              Nuevo con variantes
-            </Button>
-          )}
-          <Button startIcon={<AddIcon />} variant="contained" onClick={abrirNuevo}>
+          {/* Un solo botón: con código compartido abre la ventana de variantes (que también
+              guarda un producto SIN variantes si se deja la única fila sin talla/color — ver
+              esProductoSinVariantes); sin código compartido, el alta común. */}
+          <Button
+            startIcon={<AddIcon />}
+            variant="contained"
+            onClick={permiteCodigoCompartidoEntreArticulos ? abrirNuevoConVariantes : abrirNuevo}
+          >
             Nuevo artículo
           </Button>
         </Stack>
@@ -1523,7 +1525,7 @@ export function ArticulosPage() {
         fullWidth
         fullScreen={isMobile}
       >
-        <DialogTitle>{grupoOrigen ? `Agregar variante — ${grupoOrigen.codigo}` : 'Nuevo artículo con variantes'}</DialogTitle>
+        <DialogTitle>{grupoOrigen ? `Agregar variante — ${grupoOrigen.codigo}` : 'Nuevo artículo'}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {errorVariantes && <Alert severity="error">{errorVariantes}</Alert>}
@@ -1646,7 +1648,15 @@ export function ArticulosPage() {
 
             <Divider />
 
-            <Typography variant="subtitle2">Variantes</Typography>
+            <div>
+              <Typography variant="subtitle2">Variantes</Typography>
+              {!grupoOrigen && (
+                <Typography variant="caption" color="text.secondary">
+                  Una variante por cada talla o color. Si el producto no tiene variantes (una gorra, un cinto),
+                  dejá la única variante sin valor y se guarda como producto común.
+                </Typography>
+              )}
+            </div>
             {!caracteristicasQuery.isLoading && (caracteristicasQuery.data?.length ?? 0) === 0 && (
               <Alert severity="warning">
                 Todavía no hay ninguna Característica creada (Talla, Color, etc.) —{' '}
@@ -1778,7 +1788,9 @@ export function ArticulosPage() {
           >
             {guardarVariantesMutation.isPending
               ? 'Guardando…'
-              : `Guardar ${cantidadVariantesListas} ${cantidadVariantesListas === 1 ? 'variante' : 'variantes'}`}
+              : esProductoSinVariantes
+                ? 'Guardar sin variantes'
+                : `Guardar ${cantidadVariantesListas} ${cantidadVariantesListas === 1 ? 'variante' : 'variantes'}`}
           </Button>
         </DialogActions>
       </Dialog>
