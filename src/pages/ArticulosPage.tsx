@@ -52,7 +52,7 @@ import { imprimirEtiquetaArticulo } from '../utils/barcode'
 import { agregarEtiquetaPendiente } from '../api/etiquetasPendientes'
 import { interpretarListaProductos } from '../api/ia'
 import { registrarAjusteStock } from '../api/ajusteStock'
-import { obtenerUbicacion, resumenVariante } from '../utils/articulo'
+import { esCaracteristicaUbicacion, obtenerUbicacion, resumenVariante } from '../utils/articulo'
 import { stickyActionsSx } from '../utils/tableStyles'
 import { useAuth } from '../auth/AuthContext'
 import type { LineaTextoProducto } from '../types/ia'
@@ -273,9 +273,69 @@ export function ArticulosPage() {
     setGruposExpandidos((prev) => ({ ...prev, [clave]: !(prev[clave] ?? !!busqueda.trim()) }))
   }
 
+  // Negocio sin código compartido (almacén, ferretería…): la Ubicación (estante, pasillo) se
+  // carga en un campo propio del formulario, sin tener que ir a "Agregar característica" y
+  // elegir "Ubicación". Por dentro sigue guardándose como la característica "Ubicación" (así la
+  // leen Ventas, Compras y las etiquetas, ver obtenerUbicacion); si el negocio todavía no la
+  // creó, se crea sola al guardar. Con variantes (ropa) se deja como característica común.
+  const usarCampoUbicacion = !permiteCodigoCompartidoEntreArticulos
+  const caracteristicaUbicacion = caracteristicasQuery.data?.find(
+    (c) => c.estado !== 'IN' && esCaracteristicaUbicacion(c.nombreCaracteristica),
+  )
+  const ubicacionDelForm = form.caracteristicas.find((c) => esCaracteristicaUbicacion(c.nombreCaracteristica))?.valor ?? ''
+  const caracteristicasElegibles = (caracteristicasQuery.data ?? []).filter(
+    (c) => !usarCampoUbicacion || !esCaracteristicaUbicacion(c.nombreCaracteristica),
+  )
+  const otrasCaracteristicasDelForm = form.caracteristicas.filter(
+    (c) => !usarCampoUbicacion || !esCaracteristicaUbicacion(c.nombreCaracteristica),
+  )
+
+  function cambiarUbicacion(valor: string) {
+    setForm((prev) => {
+      const yaEsta = prev.caracteristicas.some((c) => esCaracteristicaUbicacion(c.nombreCaracteristica))
+      const caracteristicas = yaEsta
+        ? prev.caracteristicas.map((c) => (esCaracteristicaUbicacion(c.nombreCaracteristica) ? { ...c, valor } : c))
+        : [
+            ...prev.caracteristicas,
+            {
+              id: 0,
+              idCaracteristica: caracteristicaUbicacion?.id ?? 0,
+              nombreCaracteristica: caracteristicaUbicacion?.nombreCaracteristica ?? 'Ubicación',
+              valor,
+            },
+          ]
+      return { ...prev, caracteristicas }
+    })
+  }
+
+  /** Antes de guardar: saca la Ubicación si quedó vacía y, si tiene valor pero el negocio
+   * todavía no tiene la característica "Ubicación", la crea y usa su id. */
+  async function prepararFormParaGuardar(): Promise<ArticuloFormValues> {
+    if (!usarCampoUbicacion) return form
+    let caracteristicas = form.caracteristicas.filter(
+      (c) => !esCaracteristicaUbicacion(c.nombreCaracteristica) || c.valor.trim(),
+    )
+    const pendiente = caracteristicas.find((c) => esCaracteristicaUbicacion(c.nombreCaracteristica) && !c.idCaracteristica)
+    if (pendiente) {
+      const creada =
+        caracteristicaUbicacion ??
+        (await caracteristicasApi.create({
+          nombreCaracteristica: 'Ubicación',
+          descripcion: 'Dónde está guardado el artículo (estante, pasillo, depósito).',
+        }))
+      queryClient.invalidateQueries({ queryKey: ['caracteristicas'] })
+      caracteristicas = caracteristicas.map((c) =>
+        c === pendiente ? { ...c, idCaracteristica: creada.id, nombreCaracteristica: creada.nombreCaracteristica } : c,
+      )
+    }
+    return { ...form, caracteristicas }
+  }
+
   const guardarMutation = useMutation({
-    mutationFn: () =>
-      articuloEnEdicion ? articulosApi.update(articuloEnEdicion.id, form) : articulosApi.create(form),
+    mutationFn: async () => {
+      const datos = await prepararFormParaGuardar()
+      return articuloEnEdicion ? articulosApi.update(articuloEnEdicion.id, datos) : articulosApi.create(datos)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ARTICULOS_QUERY_KEY })
       cerrarDialog()
@@ -559,7 +619,7 @@ export function ArticulosPage() {
   }
 
   function agregarCaracteristica() {
-    const primera = caracteristicasQuery.data?.[0]
+    const primera = caracteristicasElegibles[0]
     if (!primera) return
     const nueva: ArticuloCaracteristica = {
       id: 0,
@@ -1362,6 +1422,18 @@ export function ArticulosPage() {
               />
             </Box>
 
+            {usarCampoUbicacion && (
+              <TextField
+                label="Ubicación (opcional)"
+                placeholder="Ej: Pasillo 2, estante de arriba"
+                fullWidth
+                value={ubicacionDelForm}
+                onChange={(e) => cambiarUbicacion(e.target.value)}
+                helperText="Dónde está guardado. Se muestra al vender para encontrarlo rápido."
+                slotProps={{ htmlInput: { maxLength: 100 } }}
+              />
+            )}
+
             <Divider />
 
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1371,13 +1443,13 @@ export function ArticulosPage() {
                 color="success"
                 startIcon={<AddIcon />}
                 onClick={agregarCaracteristica}
-                disabled={!caracteristicasQuery.data?.length}
+                disabled={caracteristicasElegibles.length === 0}
               >
                 Agregar
               </Button>
             </Stack>
 
-            {!caracteristicasQuery.isLoading && (caracteristicasQuery.data?.length ?? 0) === 0 ? (
+            {!caracteristicasQuery.isLoading && caracteristicasElegibles.length === 0 ? (
               <Alert severity="info">
                 Todavía no creaste ninguna característica (Color, Talla, etc.). Primero dalas de
                 alta en{' '}
@@ -1387,14 +1459,16 @@ export function ArticulosPage() {
                 , y después vas a poder agregarlas acá.
               </Alert>
             ) : (
-              form.caracteristicas.length === 0 && (
+              otrasCaracteristicasDelForm.length === 0 && (
                 <Typography variant="body2" color="text.secondary">
                   Este artículo no tiene características particulares (talla, color, etc.).
                 </Typography>
               )
             )}
 
-            {form.caracteristicas.map((c, index) => (
+            {form.caracteristicas.map((c, index) =>
+              // La Ubicación ya tiene su campo propio arriba: no se repite en esta lista.
+              usarCampoUbicacion && esCaracteristicaUbicacion(c.nombreCaracteristica) ? null : (
               <Box
                 key={index}
                 sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: '1.5fr 1fr auto' }, gap: 1 }}
@@ -1411,7 +1485,7 @@ export function ArticulosPage() {
                     actualizarCaracteristica(index, { idCaracteristica, nombreCaracteristica: nombre })
                   }}
                 >
-                  {(caracteristicasQuery.data ?? []).map((carac) => (
+                  {caracteristicasElegibles.map((carac) => (
                     <MenuItem key={carac.id} value={carac.id}>
                       {carac.nombreCaracteristica}
                     </MenuItem>

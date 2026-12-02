@@ -22,10 +22,13 @@ function normalizar(texto: string): string {
  * No es un campo obligatorio: si el negocio no la carga, devuelve null sin problema.
  */
 export function obtenerUbicacion(articulo: Pick<Articulo, 'caracteristicas'>): string | null {
-  const encontrada = articulo.caracteristicas.find(
-    (c) => normalizar(c.nombreCaracteristica ?? '') === 'ubicacion',
-  )
+  const encontrada = articulo.caracteristicas.find((c) => esCaracteristicaUbicacion(c.nombreCaracteristica))
   return encontrada?.valor || null
+}
+
+/** ¿Es la característica "Ubicación" (sin importar mayúsculas/tildes)? */
+export function esCaracteristicaUbicacion(nombre: string | null | undefined): boolean {
+  return normalizar(nombre ?? '') === 'ubicacion'
 }
 
 /**
