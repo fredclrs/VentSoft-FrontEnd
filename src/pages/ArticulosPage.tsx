@@ -664,18 +664,12 @@ export function ArticulosPage() {
    * (Talla, Color…) con el valor vacío, así solo se escribe "39". Antes cada variante nueva
    * venía sin ninguna característica, había que tocar "Agregar característica" en cada una, y
    * si no se hacía la variante no contaba y se salteaba al guardar sin avisar. La primera fila
-   * arranca con la primera característica del negocio. */
+   * de un producto nuevo arranca VACÍA: no se presupone ninguna característica (ponerle la
+   * primera de la lista, ej. "Color", confundía si el producto no tiene variantes o si lo que
+   * se quería era Talla); se elige una vez y las filas siguientes la copian. */
   function nuevaFilaVariante(modelo?: Pick<FilaVariante, 'caracteristicas'>): FilaVariante {
-    const base = modelo?.caracteristicas.length
-      ? modelo.caracteristicas
-      : caracteristicasQuery.data?.slice(0, 1).map((c) => ({
-          id: 0,
-          idCaracteristica: c.id,
-          nombreCaracteristica: c.nombreCaracteristica,
-          valor: '',
-        })) ?? []
     return {
-      caracteristicas: base.map((c) => ({
+      caracteristicas: (modelo?.caracteristicas ?? []).map((c) => ({
         id: 0,
         idCaracteristica: c.idCaracteristica,
         nombreCaracteristica: c.nombreCaracteristica,
@@ -1583,7 +1577,7 @@ export function ArticulosPage() {
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 2 }}>
               <CampoNumero
-                label="Costo (por defecto)"
+                label="Costo"
                 fullWidth
                 value={baseVariantes.costo}
                 onChange={(costo) => {
@@ -1592,17 +1586,17 @@ export function ArticulosPage() {
                     actualizarBaseVariantes('precio', calcularPrecioPorMargen(costo, baseVariantes.margenGanancia, redondearPreciosEnteros))
                   }
                 }}
-                helperText="Cada fila puede pisarlo."
+                helperText="Para todas las variantes"
               />
               <CampoNumero
-                label="Precio de venta (por defecto)"
+                label="Precio de venta"
                 fullWidth
                 value={baseVariantes.precio}
                 onChange={(precio) => actualizarBaseVariantes('precio', precio)}
                 helperText={
                   baseVariantes.margenGanancia != null
                     ? 'Calculado con el margen — lo podés ajustar (ej. redondearlo a un precio cerrado).'
-                    : 'Cada fila puede pisarlo.'
+                    : 'Para todas las variantes'
                 }
               />
               <TextField
