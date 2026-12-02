@@ -100,6 +100,7 @@ export function UsuariosPage() {
       // espera como número, y un "" lo rechaza con 400 antes de llegar a validar nada.
       const payload = {
         ...form,
+        nombreUsuario: form.nombreUsuario.trim(),
         telefono: form.telefono.trim() || undefined,
       } as UsuarioFormValues
       return usuarioEnEdicion ? usuariosApi.update(usuarioEnEdicion.id, payload) : usuariosApi.create(payload)
@@ -167,7 +168,20 @@ export function UsuariosPage() {
   const permisosSeleccionados = useMemo(() => new Set(listaPermisos(form.permisos)), [form.permisos])
 
   const faltaContrasena = !usuarioEnEdicion && !form.contrasena.trim()
-  const camposObligatoriosCompletos = form.nombre.trim() && form.documentoIdentidad.trim() && form.nombreUsuario.trim()
+  // Mismo criterio que el backend (UsuarioDtoValidator): sin espacios, mínimo 3, solo letras,
+  // números, punto, guion y guion bajo. Los espacios del principio/final se sacan solos.
+  const usuarioValido = /^[\p{L}\p{N}._-]{3,50}$/u.test(form.nombreUsuario.trim())
+  const motivoUsuarioInvalido = !form.nombreUsuario.trim()
+    ? null
+    : /\s/.test(form.nombreUsuario.trim())
+      ? 'Sin espacios. Ej: maria o juan.perez'
+      : form.nombreUsuario.trim().length < 3
+        ? 'Mínimo 3 caracteres.'
+        : !usuarioValido
+          ? 'Solo letras, números, punto, guion o guion bajo.'
+          : null
+  const camposObligatoriosCompletos =
+    form.nombre.trim() && form.documentoIdentidad.trim() && form.nombreUsuario.trim() && usuarioValido
 
   return (
     <Stack spacing={3}>
@@ -294,6 +308,9 @@ export function UsuariosPage() {
                 fullWidth
                 value={form.nombreUsuario}
                 onChange={(e) => actualizarCampo('nombreUsuario', e.target.value)}
+                error={!!motivoUsuarioInvalido}
+                helperText={motivoUsuarioInvalido ?? 'Ej: maria, juan.perez, caja_1'}
+                slotProps={{ htmlInput: { maxLength: 50 } }}
                 autoComplete="off"
               />
               <TextField

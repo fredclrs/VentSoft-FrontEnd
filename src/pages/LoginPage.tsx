@@ -43,7 +43,8 @@ export function LoginPage() {
     setError(null)
     setLoading(true)
     try {
-      await login({ nombreUsuario, contrasena })
+      // Un espacio de más al tipear (o al pegar) no debe impedir entrar.
+      await login({ nombreUsuario: nombreUsuario.trim(), contrasena })
       navigate(from, { replace: true })
     } catch (err) {
       setError(getErrorMessage(err, 'Usuario o contraseña incorrectos.'))
